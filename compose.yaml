@@ -1,0 +1,61 @@
+services:
+  db:
+    image: postgres:18-bookworm
+    environment:
+      POSTGRES_DB: nexus
+      POSTGRES_PASSWORD: ${NEXUS_DB_BOOTSTRAP_PASSWORD:?set a database bootstrap password}
+      NEXUS_DB_MIGRATOR_PASSWORD: ${NEXUS_DB_MIGRATOR_PASSWORD:?set a database migrator password}
+      NEXUS_DB_RUNTIME_PASSWORD: ${NEXUS_DB_RUNTIME_PASSWORD:?set a database runtime password}
+    volumes:
+      - nexus-db:/var/lib/postgresql
+      - ./infra/init-postgres.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "nexus_app", "-d", "nexus"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  migrate:
+    build:
+      context: .
+      target: backend
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      NEXUS_DB_HOST: db
+      NEXUS_DB_USER: nexus_migrator
+      NEXUS_DB_PASSWORD: ${NEXUS_DB_MIGRATOR_PASSWORD:?set a database migrator password}
+    depends_on:
+      db:
+        condition: service_healthy
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  app:
+    build:
+      context: .
+      target: app
+    environment:
+      NEXUS_DB_HOST: db
+      NEXUS_DB_PASSWORD: ${NEXUS_DB_RUNTIME_PASSWORD:?set a database runtime password}
+      NEXUS_ORIGIN: ${NEXUS_ORIGIN:-http://127.0.0.1:8080}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${NEXUS_PORT:-8080}:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/health/ready", timeout=5).close()
+      interval: 10s
+      timeout: 6s
+      retries: 5
+      start_period: 5s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  nexus-db:

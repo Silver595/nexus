@@ -1,0 +1,6 @@
+src/fonts/
+public/assets/OFL-IBM-Plex-Mono.txt
+package-lock.json
+dist/
+playwright-report/
+test-results/

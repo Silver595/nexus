@@ -1,0 +1,27 @@
+FROM node:26-bookworm-slim AS frontend
+WORKDIR /build
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
+FROM python:3.14-slim-bookworm AS backend
+COPY --from=uv /uv /usr/local/bin/uv
+WORKDIR /app
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    UV_PYTHON_DOWNLOADS=never
+COPY backend/pyproject.toml backend/uv.lock ./
+RUN uv sync --locked --no-dev
+COPY backend/app ./app
+COPY backend/alembic.ini ./
+COPY backend/migrations ./migrations
+USER 10001:10001
+EXPOSE 8000
+CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]
+
+FROM backend AS app
+COPY --from=frontend /build/dist /app/frontend
+ENV NEXUS_FRONTEND_DIST=/app/frontend

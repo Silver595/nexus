@@ -1,0 +1,28 @@
+[project]
+name = "nexus-backend"
+version = "0.1.0"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "alembic==1.20.1",
+    "fastapi==0.168.0",
+    "psycopg[binary]==3.3.10",
+    "pydantic==2.14.4",
+    "sqlalchemy==2.0.59",
+    "uvicorn==0.56.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2==2.18.1",
+    "pytest==9.2.0",
+    "ruff==0.17.7",
+]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP"]
+
+[tool.pytest.ini_options]
+addopts = "--strict-markers"
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = ["postgresql: requires the migrated PostgreSQL test instance"]
