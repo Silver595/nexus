@@ -5,13 +5,17 @@ from typing import Literal
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from fastapi import FastAPI, Response
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Request, Response
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.auth.api import PREFIX, AuthBoundary, router
+from app.auth.passwords import dummy_hash
 from app.config import Settings, load_settings
 
 
@@ -38,6 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         try:
+            dummy_hash()
             yield
         finally:
             db.dispose()
@@ -49,6 +54,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url=None,
         redoc_url=None,
     )
+    app.state.db = db
+    app.state.settings = settings
+    app.add_middleware(AuthBoundary, origin=settings.origin)
+    app.include_router(router)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(
+        request: Request, error: RequestValidationError
+    ) -> JSONResponse:
+        if request.url.path.startswith(PREFIX + "/"):
+            return JSONResponse(
+                {"detail": "Invalid authentication input."}, status_code=422
+            )
+        return await request_validation_exception_handler(request, error)
+
+    @app.exception_handler(SQLAlchemyError)
+    async def database_unavailable(_: Request, _error: SQLAlchemyError) -> JSONResponse:
+        return JSONResponse({"detail": "Service unavailable."}, status_code=503)
 
     @app.get("/health/live")
     def live() -> Health:
@@ -79,6 +102,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
         @app.get("/", include_in_schema=False)
+        @app.get("/sign-in", include_in_schema=False)
+        @app.get("/account/password", include_in_schema=False)
         def frontend() -> FileResponse:
             return FileResponse(index, headers={"Cache-Control": "no-cache"})
 

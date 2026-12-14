@@ -2,6 +2,12 @@
 
 NEXUS uses one FastAPI process, a React build, and PostgreSQL 18. In the Compose build, FastAPI serves the Vite output and the API on the same origin. For source development, Vite proxies API and health requests. Compose uses an initialization-only database administrator, a database-owning migration role, and a restricted runtime role. The first migration grants the runtime role read access to the Alembic revision table so readiness can catch a database with the wrong schema.
 
+## Authentication
+
+Migration 0002 adds a single administrator, sessions, authentication events, and bounded rate-limit counters. PostgreSQL enforces a unique normalized username and one administrator even when bootstrap attempts race. Session lookups use the unique token digest, and revocation by user uses a partial index. Successful password mutations update the hash, revoke sessions, and record their event in one transaction. Login verifies Argon2 outside its transaction, then rechecks the user's hash and active status while holding a row lock before issuing a session.
+
+React Router protects the existing workspace and password-change form. TanStack Query shares the initial session request and keeps the session response in memory. FastAPI independently requires a valid session for protected endpoints. The production HTML shell carries no user data and serves only the implemented browser routes.
+
 ## Planned asset identifiers
 
 Use a relational table for Sprint 01 identifiers. A single asset UUID can have multiple identifier rows and keep a distinct human-readable asset code. A row carries a type, slot, original value, normalized value, and the scope required for its uniqueness rule. This supports database uniqueness and editing individual identifiers. JSONB remains available for bounded, non-identifier attributes such as port count or RAM.

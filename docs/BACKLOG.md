@@ -2,7 +2,7 @@
 
 ## Current sprint
 
-Application foundation and Asset Management. Milestone A verification completed on 2026-12-15. Work stops at the end of Milestone A.
+Application foundation and Asset Management. Milestone A and Milestone B verification completed on 2026-12-15. Work stops at the end of Milestone B.
 
 ## Completed
 
@@ -40,9 +40,32 @@ Application foundation and Asset Management. Milestone A verification completed 
 
 To verify the system daemon directly in a normal terminal with an authorized administrator account, run `sudo docker version --format '{{.Server.Version}}'`. Rootless verification required no host permission changes.
 
-## Pending
+## Milestone B verification
 
-- B. Administrator bootstrap, authentication, and security integration tests.
+| Check | Result | Evidence or reason |
+| --- | --- | --- |
+| Foundation checkpoint and scope | PASS | The approved local commit `a7c43ed` was created and the working tree was clean before authentication work. Migration 0001 and AL_SLOP.md remain byte-for-byte identical. |
+| Rootless Compose and PostgreSQL | PASS | Docker Compose 5.8.1 used the temporary rootless Podman service. Both production images built and the app ran against PostgreSQL 18.7. |
+| Fresh and existing database migrations | PASS | The verification database was migrated to revision 0001, then upgraded to 0002. A separate fresh production Compose database applied both revisions and reached 0002. |
+| Database roles and grants | PASS | Runtime access allowed session operations and password updates. It denied administrator creation, active-state updates, and authentication-event updates or deletes. |
+| Interactive bootstrap and recovery | PASS | Real Compose CLI runs checked hidden password and confirmation prompts, duplicate bootstrap failure, successful recovery, and revocation of the earlier session. |
+| Backend tests and security checks | PASS | 18 tests passed against PostgreSQL, including the eight foundation tests. Covered invalid credentials and requests, inactive users, rate limiting across app instances and automatic reset, expiry, revocation, CSRF and origin rejection, password changes, replay, event history, concurrent bootstrap/logout/password changes, and a generic database outage response. |
+| Session persistence and health | PASS | The authenticated session survived PostgreSQL container recreation on its named volume and an application restart. During the outage, liveness returned 200 and readiness and authenticated session validation returned 503. |
+| Frontend checks | PASS | TypeScript, ESLint, Prettier, and six frontend unit tests passed. Covered native input validation, protected navigation, login errors, confirmed login, session expiry, and logout. |
+| Sandbox browser workflow | PASS | Two Playwright tests passed against the production Compose stack. Covered invalid and valid login, refresh persistence, password change, replay rejection, logout, and denied protected navigation. Inspected host-only cookie attributes and confirmed the cookie was unavailable to JavaScript. Production Secure cookie behavior also passed an HTTPS-origin backend test. |
+| Presentation and requests | PASS | Preserved the palette and local IBM Plex Mono. The authenticated startup regression checked both font weights, rendered colors, same-origin resources, and absence of unexpected console or HTTP errors. Visually reviewed the flat sign-in form against AL_SLOP.md. |
+| Reproducible installs and dependency audits | PASS | Clean `npm ci` and `uv sync --locked` installations passed. npm audit reported zero vulnerabilities and uv audit reported no known vulnerabilities or adverse statuses across 37 packages. |
+| Ruff, static review, and logging | PASS | Ruff lint/format checks, diff review, and secret scan passed. Disabled default Uvicorn access logging after confirming it printed raw query strings. A synthetic probe verified the production fix. |
+| Production bundle and authentication latency | PASS | Production JavaScript measured 94,939 gzip bytes. Measured successful login p95 at 147.49 ms and authenticated GET /me p95 at 1.41 ms on the loopback verification stack. |
+| External HTTPS reverse proxy and concurrent workload benchmarks | NOT RUN | Production-stack browser verification used loopback HTTP. The HTTPS cookie flag was checked in a backend test. External ingress and representative concurrent workloads were outside this local verification. |
+
+Administrator creation is available through the local interactive CLI. Session expiry is absolute. The rate limit is shared across clients to protect the single administrator deployment from expensive password verification. Rejected rate-limited requests do not generate persistent events. These choices and trade-offs are recorded in [Security](SECURITY.md).
+
+### Guidance applied in Milestone B
+
+Ponytail and Karpathy guided the limited dependency additions, front-to-back verification, and focused fixes. ECC PostgreSQL guidance informed row locking, uniqueness constraints, indexed session lookups, and limited grants. ECC security and verification guidance informed credential handling, race/replay checks, and production-stack tests. Agent Skills performance guidance informed measuring the served bundle and separating login hashing from session-read timings. Anthropic Frontend Design and the installed Impeccable scan informed the flat, accessible form review.
+
+## Pending
 - C. Asset, category, identifier, concurrency, and audit operations with PostgreSQL integration tests.
 - D. Asset interface and full workflow tests.
 - E. Security and dependency review, keyboard/accessibility verification, backup and restore, and production benchmarks across the three dataset sizes.

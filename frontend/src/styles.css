@@ -70,3 +70,69 @@ button:disabled {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
+
+h2 {
+  margin: 0 0 16px;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.auth-form {
+  display: grid;
+  gap: 8px;
+  max-width: 33rem;
+  justify-items: start;
+}
+
+.auth-form input {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 24rem;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid var(--color-focus);
+  border-radius: 3px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.password-input {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.password-input input {
+  flex: 1 1 13rem;
+}
+
+.password-input button {
+  background: var(--color-surface);
+}
+
+.auth-actions,
+.auth-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.auth-nav {
+  margin: 0;
+  padding: 8px 24px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+a {
+  color: var(--color-text);
+}
+
+[role="alert"] {
+  padding: 4px 8px;
+  background: var(--color-red);
+  color: var(--color-text);
+}
