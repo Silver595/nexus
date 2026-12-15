@@ -15,6 +15,7 @@ class Settings(BaseModel):
     db_password: SecretStr
     origin: str = "http://127.0.0.1:5173"
     frontend_dist: Path | None = None
+    import_upload_mib: int = Field(default=12, ge=1, le=25)
 
     @field_validator("db_password")
     @classmethod

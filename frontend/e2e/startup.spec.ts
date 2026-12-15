@@ -30,16 +30,19 @@ test("the production frontend and migrated database report ready", async ({
   await expect(page.getByRole("heading", { name: "NEXUS" })).toBeVisible();
   const { username, password } = credentials();
   await submitLogin(page, username, password);
-  await expect(page.getByRole("status")).toHaveText("Service ready.");
+  await expect(
+    page.getByRole("heading", { name: "Assets", exact: true }),
+  ).toBeVisible();
   await expect(page.locator("html")).toHaveCSS(
     "background-color",
     "rgb(247, 247, 244)",
   );
-  await expect(page.getByRole("heading", { name: "NEXUS" })).toHaveCSS(
+  await expect(page.getByRole("link", { name: "NEXUS" })).toHaveCSS(
     "color",
     "rgb(48, 53, 47)",
   );
 
+  await expect(page.getByRole("status")).not.toHaveText("Loading assets…");
   const readiness = await request.get("/health/ready");
   expect(readiness.ok()).toBe(true);
   expect(await readiness.json()).toEqual({ status: "ok" });
@@ -63,17 +66,18 @@ test("the production frontend and migrated database report ready", async ({
     expect(url.origin).toBe(origin);
     return url.pathname;
   });
-  expect(paths).toHaveLength(8);
+  expect(paths).toHaveLength(9);
   expect(paths).toEqual(
     expect.arrayContaining([
       "/",
-      expect.stringMatching(/^\/assets\/IBMPlexMono-Medium-[\w-]+\.woff2$/),
-      expect.stringMatching(/^\/assets\/IBMPlexMono-Regular-[\w-]+\.woff2$/),
-      expect.stringMatching(/^\/assets\/index-[\w-]+\.css$/),
-      expect.stringMatching(/^\/assets\/index-[\w-]+\.js$/),
+      expect.stringMatching(/^\/static\/IBMPlexMono-Medium-[\w-]+\.woff2$/),
+      expect.stringMatching(/^\/static\/IBMPlexMono-Regular-[\w-]+\.woff2$/),
+      expect.stringMatching(/^\/static\/index-[\w-]+\.css$/),
+      expect.stringMatching(/^\/static\/index-[\w-]+\.js$/),
       "/api/v1/auth/me",
       "/api/v1/auth/login",
-      "/health/ready",
+      "/api/v1/assets",
+      "/api/v1/categories",
     ]),
   );
 });

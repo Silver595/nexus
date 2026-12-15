@@ -31,7 +31,9 @@ test("signs in, survives refresh, changes password, revokes sessions and signs o
     "Invalid username or password.",
   );
   await submitLogin(page, username, password);
-  await expect(page.getByRole("status")).toHaveText("Service ready.");
+  await expect(
+    page.getByRole("heading", { name: "Assets", exact: true }),
+  ).toBeVisible();
 
   const cookie = (await context.cookies()).find(
     ({ name }) => name === "nexus_session",
@@ -50,7 +52,9 @@ test("signs in, survives refresh, changes password, revokes sessions and signs o
     requests.filter(({ pathname }) => pathname === "/api/v1/auth/me").length;
   const beforeReload = inits();
   await page.reload();
-  await expect(page.getByRole("status")).toHaveText("Service ready.");
+  await expect(
+    page.getByRole("heading", { name: "Assets", exact: true }),
+  ).toBeVisible();
   expect(inits()).toBe(beforeReload + 1);
 
   await page.getByRole("link", { name: "Change password" }).click();
@@ -73,7 +77,9 @@ test("signs in, survives refresh, changes password, revokes sessions and signs o
   ).toBe(401);
 
   await submitLogin(page, username, replacement);
-  await expect(page.getByRole("status")).toHaveText("Service ready.");
+  await expect(
+    page.getByRole("heading", { name: "Assets", exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await page.goto("/account/password");

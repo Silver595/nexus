@@ -1,0 +1,125 @@
+import { useRef, useState } from "react";
+import { useInventory } from "../assets/api";
+
+export type Worksheet = { name: string; header_row: number };
+export type Definition = {
+  worksheet: string;
+  header_row: number;
+  mapping: Record<number, string>;
+  default_category: string | null;
+  category_aliases: Record<string, string>;
+  skip_rows: number[];
+  match_codes: Record<number, string>;
+  nexus_csv: boolean;
+};
+export type Job = {
+  id: string;
+  filename: string;
+  checksum: string;
+  sheets: Worksheet[];
+  configuration: Definition | null;
+  preview_token: string | null;
+  status: "draft" | "ready" | "complete" | "expired";
+  counts: Record<string, number>;
+  created_at: string;
+  completed_at: string | null;
+  expires_at: string;
+};
+export type Sheet = {
+  columns: {
+    position: number;
+    label: string;
+    suggestion: string | null;
+    duplicate: boolean;
+  }[];
+  sample: (string | null)[][];
+};
+export type Result = {
+  source_row: number;
+  category: "new" | "update" | "unchanged" | "conflict" | "invalid" | "skipped";
+  asset_code: string | null;
+  changes: Record<string, unknown> | null;
+  before: Record<string, unknown> | null;
+  field: string | null;
+  reason: string | null;
+};
+
+export function useTask() {
+  const busy = useRef(false);
+  const [pending, setPending] = useState("");
+  const [error, setError] = useState("");
+  async function run(status: string, action: () => Promise<void>) {
+    if (busy.current) return;
+    busy.current = true;
+    setPending(status);
+    setError("");
+    try {
+      await action();
+    } catch (error) {
+      setError(
+        error instanceof TypeError
+          ? "Connection lost. Check the current status before retrying."
+          : error instanceof Error
+            ? error.message
+            : "The request failed.",
+      );
+    } finally {
+      busy.current = false;
+      setPending("");
+    }
+  }
+  return { run, pending, error };
+}
+
+export function useDownload() {
+  const request = useInventory();
+  const task = useTask();
+  return {
+    ...task,
+    download: (path: string, filename: string, body?: object) =>
+      task.run("Preparing download…", async () => {
+        const file = await request<Blob>(path, {
+          download: true,
+          method: body && "POST",
+          body,
+        });
+        const url = URL.createObjectURL(file);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = filename;
+        anchor.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }),
+  };
+}
+
+export const fields: Record<string, string> = {
+  asset_code: "Asset code",
+  name: "Asset name",
+  category_id: "Category",
+  manufacturer: "Manufacturer",
+  model: "Model",
+  status: "Status",
+  condition: "Condition",
+  purchase_date: "Purchase date",
+  purchase_cost: "Purchase cost",
+  currency: "Currency",
+  warranty_expiry: "Warranty expiry",
+  description: "Description",
+  serial: "Serial number",
+  imei: "IMEI",
+  service_tag: "Service tag",
+  barcode: "Barcode",
+  "spec.processor": "Spec: Processor",
+  "spec.ram_gb": "Spec: RAM (GB)",
+  "spec.storage_gb": "Spec: Storage (GB)",
+  "spec.storage_type": "Spec: Storage type",
+  "spec.operating_system": "Spec: Operating system",
+  "spec.color": "Spec: Color",
+  "spec.screen_size_inches": "Spec: Screen size (inches)",
+  "spec.resolution": "Spec: Resolution",
+  "spec.port_count": "Spec: Port count",
+  "spec.management_ip": "Spec: Management IP",
+  "spec.firmware_version": "Spec: Firmware version",
+  clear_fields: "Clear fields",
+};

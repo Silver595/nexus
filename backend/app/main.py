@@ -5,6 +5,7 @@ from typing import Literal
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from anyio import create_task_group, sleep
 from fastapi import FastAPI, Request, Response
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -12,11 +13,16 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
 
-from app.auth.api import PREFIX, AuthBoundary, router
+from app.assets.api import integrity_response
+from app.assets.api import router as asset_router
+from app.auth.api import PREFIX, AuthBoundary, is_inventory_path, router
 from app.auth.passwords import dummy_hash
 from app.config import Settings, load_settings
+from app.spreadsheets.api import router as spreadsheet_router
+from app.spreadsheets.store import expire
 
 
 class Health(BaseModel):
@@ -39,11 +45,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         hide_parameters=True,
     )
 
+    def clean_expired_imports():
+        try:
+            with db.begin() as connection:
+                expire(connection)
+        except SQLAlchemyError:
+            pass
+
+    async def clean_imports_periodically():
+        while True:
+            await sleep(3600)
+            await run_in_threadpool(clean_expired_imports)
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         try:
             dummy_hash()
-            yield
+            async with create_task_group() as tasks:
+                tasks.start_soon(clean_imports_periodically)
+                try:
+                    yield
+                finally:
+                    tasks.cancel_scope.cancel()
         finally:
             db.dispose()
 
@@ -58,6 +81,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.add_middleware(AuthBoundary, origin=settings.origin)
     app.include_router(router)
+    app.include_router(spreadsheet_router)
+    app.include_router(asset_router)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(
@@ -67,7 +92,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return JSONResponse(
                 {"detail": "Invalid authentication input."}, status_code=422
             )
+        if is_inventory_path(request.url.path):
+            return JSONResponse(
+                {
+                    "detail": {
+                        "code": "invalid_input",
+                        "message": "Invalid inventory request.",
+                    }
+                },
+                status_code=422,
+            )
         return await request_validation_exception_handler(request, error)
+
+    @app.exception_handler(IntegrityError)
+    async def database_conflict(
+        request: Request, error: IntegrityError
+    ) -> JSONResponse:
+        if is_inventory_path(request.url.path):
+            return integrity_response(error)
+        return JSONResponse({"detail": "Service unavailable."}, status_code=503)
 
     @app.exception_handler(SQLAlchemyError)
     async def database_unavailable(_: Request, _error: SQLAlchemyError) -> JSONResponse:
@@ -98,12 +141,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not index.is_file():
             raise RuntimeError("Frontend build is missing index.html")
         app.mount(
-            "/assets", StaticFiles(directory=dist / "assets"), name="frontend-assets"
+            "/static", StaticFiles(directory=dist / "static"), name="frontend-assets"
         )
 
         @app.get("/", include_in_schema=False)
         @app.get("/sign-in", include_in_schema=False)
         @app.get("/account/password", include_in_schema=False)
+        @app.get("/assets", include_in_schema=False)
+        @app.get("/assets/{asset_path:path}", include_in_schema=False)
+        @app.get("/categories", include_in_schema=False)
         def frontend() -> FileResponse:
             return FileResponse(index, headers={"Cache-Control": "no-cache"})
 

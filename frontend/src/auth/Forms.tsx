@@ -133,7 +133,7 @@ export function ChangePassword({
   }
 
   return (
-    <main>
+    <section className="password-section">
       <h1>Change password</h1>
       <form className="auth-form" onSubmit={(event) => void submit(event)}>
         <label htmlFor="current">Current password</label>
@@ -173,6 +173,6 @@ export function ChangePassword({
           <Link to="/">Cancel</Link>
         </div>
       </form>
-    </main>
+    </section>
   );
 }

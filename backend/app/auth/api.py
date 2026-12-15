@@ -33,7 +33,19 @@ from app.config import Settings
 PREFIX = "/api/v1/auth"
 COOKIE_PATH = "/api/v1"
 BODY_MAX = 4096
+INVENTORY_BODY_MAX = 32768
+UPLOAD_PATH = "/api/v1/imports"
+INVENTORY_PATHS = (
+    "/api/v1/assets",
+    "/api/v1/categories",
+    "/api/v1/activity",
+    UPLOAD_PATH,
+)
 router = APIRouter(prefix=PREFIX, tags=["authentication"])
+
+
+def is_inventory_path(path: str) -> bool:
+    return any(path == base or path.startswith(base + "/") for base in INVENTORY_PATHS)
 
 
 class AuthBoundary:
@@ -42,7 +54,11 @@ class AuthBoundary:
         self.origin = origin
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not scope["path"].startswith(PREFIX + "/"):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        inventory = is_inventory_path(scope["path"])
+        if not inventory and not scope["path"].startswith(PREFIX + "/"):
             await self.app(scope, receive, send)
             return
 
@@ -51,9 +67,15 @@ class AuthBoundary:
                 MutableHeaders(scope=message)["Cache-Control"] = "no-store"
             await send(message)
 
-        if scope["method"] == "POST":
+        if scope["method"] in {"POST", "PATCH"}:
+            if scope["path"] == UPLOAD_PATH:
+                await self.app(scope, receive, send_private)
+                return
+            limit = INVENTORY_BODY_MAX if inventory else BODY_MAX
+            if scope["path"].startswith(UPLOAD_PATH + "/"):
+                limit = 256 * 1024
             headers = Headers(scope=scope)
-            if headers.getlist("origin") != [self.origin]:
+            if not inventory and headers.getlist("origin") != [self.origin]:
                 await JSONResponse({"detail": "Invalid request origin."}, 403)(
                     scope, receive, send_private
                 )
@@ -64,7 +86,7 @@ class AuthBoundary:
                 if message["type"] == "http.disconnect":
                     return
                 chunk = message.get("body", b"")
-                if len(body) + len(chunk) > BODY_MAX:
+                if len(body) + len(chunk) > limit:
                     await JSONResponse({"detail": "Request body too large."}, 413)(
                         scope, receive, send_private
                     )

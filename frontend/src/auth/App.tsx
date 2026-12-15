@@ -1,7 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Link, Navigate, Route, Routes } from "react-router";
-import { Readiness } from "../Readiness";
+import { Link, NavLink, Navigate, Outlet, Route, Routes } from "react-router";
+import { Categories } from "../assets/Categories";
+import { AssetDetail } from "../assets/Detail";
+import { AssetEditor } from "../assets/Editor";
+import { AssetsList } from "../assets/List";
+import { AssetExport, TransferJob, Transfers } from "../spreadsheets/Transfers";
 import { AuthError, getSession, sessionKey, signOut } from "./api";
 import type { Session } from "./api";
 import { ChangePassword, SignIn } from "./Forms";
@@ -15,6 +19,10 @@ export function App() {
     staleTime: 30_000,
     retry: false,
   });
+
+  useEffect(() => {
+    if (auth.data === null) queries.removeQueries({ queryKey: ["inventory"] });
+  }, [auth.data, queries]);
 
   const expires = auth.data?.expires_at;
   useEffect(() => {
@@ -75,7 +83,6 @@ export function App() {
         }
       />
       <Route
-        path="/"
         element={
           session ? (
             <Workspace session={session} onEnd={endSession} />
@@ -83,17 +90,23 @@ export function App() {
             signInRoute
           )
         }
-      />
-      <Route
-        path="/account/password"
-        element={
-          session ? (
-            <ChangePassword session={session} onDone={endSession} />
-          ) : (
-            signInRoute
-          )
-        }
-      />
+      >
+        <Route path="/" element={<Navigate to="/assets" replace />} />
+        <Route path="/assets" element={<AssetsList />} />
+        <Route path="/assets/new" element={<AssetEditor />} />
+        <Route path="/assets/imports" element={<Transfers />} />
+        <Route path="/assets/imports/:id" element={<TransferJob />} />
+        <Route path="/assets/export" element={<AssetExport />} />
+        <Route path="/assets/:id" element={<AssetDetail />} />
+        <Route path="/assets/:id/edit" element={<AssetEditor />} />
+        <Route path="/categories" element={<Categories />} />
+        <Route
+          path="/account/password"
+          element={
+            session && <ChangePassword session={session} onDone={endSession} />
+          }
+        />
+      </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
@@ -132,14 +145,35 @@ function Workspace({
 
   return (
     <>
-      <nav className="auth-nav" aria-label="Account">
-        <Link to="/account/password">Change password</Link>
-        <button type="button" disabled={pending} onClick={() => void logout()}>
-          Sign out
-        </button>
+      <a className="skip-link" href="#workspace">
+        Skip to content
+      </a>
+      <header className="workspace-header">
+        <div className="workspace-bar">
+          <Link className="brand" to="/assets">
+            NEXUS
+          </Link>
+          <nav className="workspace-nav" aria-label="Inventory">
+            <NavLink to="/assets">Assets</NavLink>
+            <NavLink to="/categories">Categories</NavLink>
+          </nav>
+          <nav className="workspace-nav account-nav" aria-label="Account">
+            <NavLink to="/account/password">Change password</NavLink>
+            <button
+              className="secondary"
+              type="button"
+              disabled={pending}
+              onClick={() => void logout()}
+            >
+              Sign out
+            </button>
+          </nav>
+        </div>
+      </header>
+      <main className="inventory" id="workspace" tabIndex={-1}>
         {error && <p role="alert">{error}</p>}
-      </nav>
-      <Readiness />
+        <Outlet context={{ session, onEnd }} />
+      </main>
     </>
   );
 }

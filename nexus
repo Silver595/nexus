@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+
+action=${1:-start}
+
+usage() {
+    cat <<'EOF'
+Usage: ./nexus [command]
+
+  start    Start NEXUS and set up the administrator on first run (default)
+  stop     Stop NEXUS and keep the database
+  restart  Restart NEXUS and wait for it to be ready
+  status   Show application and database health
+  logs     Stream application logs
+  recover  Reset the administrator password interactively
+  open     Open NEXUS in your default browser
+  help     Show this help
+EOF
+}
+
+if [[ $# -gt 1 ]]; then
+    usage >&2
+    exit 2
+fi
+case $action in
+    help|-h|--help) usage; exit ;;
+    start|stop|restart|status|logs|recover|open) ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+docker compose version >/dev/null
+if ! docker info >/dev/null 2>&1; then
+    if [[ -n ${DOCKER_HOST:-} || -n ${DOCKER_CONTEXT:-} || $(docker context show) != default ]]; then
+        printf 'The selected Docker endpoint is unavailable. Check docker info.\n' >&2
+        exit 1
+    fi
+    systemctl --user start podman.socket
+    export DOCKER_HOST="unix://${XDG_RUNTIME_DIR:?Set XDG_RUNTIME_DIR}/podman/podman.sock"
+    docker info >/dev/null
+fi
+
+project=${COMPOSE_PROJECT_NAME:-nexus}
+compose=(docker compose -p "$project" -f compose.yaml)
+
+case $action in
+    stop)
+        "${compose[@]}" down
+        exit
+        ;;
+    status)
+        for service in app db; do
+            containers=$(docker ps -aq --filter "label=com.docker.compose.project=$project" \
+                --filter "label=com.docker.compose.service=$service")
+            state=stopped
+            if [[ -n $containers ]]; then
+                readarray -t ids <<< "$containers"
+                state=$(docker inspect --type container \
+                    --format '{{.State.Status}}{{if .State.Health}}{{if .State.Health.Status}} ({{.State.Health.Status}}){{end}}{{end}}' "${ids[@]}")
+            fi
+            printf '%s: %s\n' "$service" "$state"
+        done
+        exit
+        ;;
+    logs)
+        exec "${compose[@]}" logs --follow app
+        ;;
+    recover)
+        exec "${compose[@]}" run --rm --no-deps migrate python -m app.admin recover
+        ;;
+    open)
+        address=$("${compose[@]}" port app 8000) || exit 1
+        if [[ -z $address ]]; then
+            printf 'Start NEXUS with ./nexus first.\n' >&2
+            exit 1
+        fi
+        exec xdg-open "http://$address"
+        ;;
+esac
+
+if [[ ! -e .env && ! -L .env && -z ${NEXUS_DB_BOOTSTRAP_PASSWORD:-}${NEXUS_DB_MIGRATOR_PASSWORD:-}${NEXUS_DB_RUNTIME_PASSWORD:-} ]]; then
+    volumes=$(docker volume ls -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.volume=nexus-db")
+    if [[ -n $volumes ]]; then
+        printf 'An existing NEXUS database needs its original .env or database passwords.\n' >&2
+        exit 1
+    fi
+    umask 077
+    temp_env=$(mktemp .env.XXXXXX)
+    trap 'rm -- "$temp_env"' EXIT
+    for role in BOOTSTRAP MIGRATOR RUNTIME; do
+        password=$(openssl rand -hex 32)
+        printf 'NEXUS_DB_%s_PASSWORD=%s\n' "$role" "$password"
+    done >"$temp_env"
+    ln -T -- "$temp_env" .env
+    unset password
+    rm -- "$temp_env"
+    trap - EXIT
+fi
+
+if [[ $action == restart ]]; then
+    "${compose[@]}" stop app db
+fi
+"${compose[@]}" up --build -d --wait
+"${compose[@]}" run --rm --no-deps migrate python -m app.admin ensure
+address=$("${compose[@]}" port app 8000)
+printf '\nOpen http://%s\n' "$address"

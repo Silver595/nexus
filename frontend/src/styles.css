@@ -136,3 +136,377 @@ a {
   background: var(--color-red);
   color: var(--color-text);
 }
+
+.workspace-header {
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.workspace-bar,
+.inventory {
+  box-sizing: border-box;
+  max-width: 1360px;
+  margin-inline: auto;
+}
+
+.workspace-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 24px;
+  padding: 10px 24px;
+}
+
+.brand {
+  font-size: 20px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.workspace-nav,
+.form-actions,
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.workspace-nav a {
+  padding: 8px;
+}
+
+.workspace-nav a[aria-current="page"] {
+  background: var(--color-sage);
+  text-decoration: none;
+}
+
+.account-nav {
+  margin-inline-start: auto;
+}
+
+.inventory h1 {
+  font-size: 22px;
+}
+
+.inventory h2,
+.inventory legend {
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.page-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+}
+
+.page-heading h1,
+.page-heading p {
+  margin-bottom: 0;
+}
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--color-focus);
+  border-radius: 3px;
+  background: var(--color-sage);
+  text-decoration: none;
+}
+
+.secondary {
+  background: var(--color-canvas);
+}
+
+button:not(:disabled) {
+  cursor: pointer;
+}
+
+.inventory-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.inventory label {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+
+.inventory :is(input, select, textarea) {
+  box-sizing: border-box;
+  min-height: 36px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--color-focus);
+  border-radius: 3px;
+  background: var(--color-canvas);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.search-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.search-control input {
+  width: 16rem;
+}
+
+.table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+}
+
+.inventory table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+  font-size: 13px;
+}
+
+.inventory th,
+.inventory td {
+  text-align: start;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: top;
+}
+
+.inventory th {
+  padding-block: 10px;
+  font-weight: 500;
+  background: var(--color-surface);
+  white-space: nowrap;
+}
+
+.inventory tr:last-child td {
+  border-bottom: 0;
+}
+
+.inventory td a {
+  white-space: nowrap;
+}
+
+.state {
+  display: inline-block;
+  border-radius: 2px;
+  padding: 0 4px;
+  background: var(--color-surface);
+  white-space: nowrap;
+}
+
+.state.archived {
+  margin-inline-start: 6px;
+  background: var(--color-amber);
+}
+
+.pagination {
+  margin-top: 12px;
+}
+
+.result-count {
+  font-size: 12px;
+}
+
+.back-link {
+  display: inline-block;
+  margin-bottom: 12px;
+}
+
+.inventory-form {
+  display: grid;
+  gap: 16px;
+  max-width: 740px;
+  margin-top: 16px;
+}
+
+.category-form {
+  max-width: 460px;
+  margin-bottom: 24px;
+}
+
+.inventory-form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.inventory legend {
+  padding: 0 8px 0 0;
+}
+
+.field-grid,
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px 20px;
+}
+
+.wide-field {
+  grid-column: 1 / -1;
+}
+
+.identifier-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  align-items: end;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.detail-grid {
+  margin: 0;
+}
+
+.detail-grid dt,
+.activity-list time {
+  font-size: 12px;
+}
+
+.detail-grid dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.detail-section {
+  border-top: 1px solid var(--color-border);
+  margin-top: 20px;
+  padding-top: 12px;
+}
+
+.preserve-lines {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.activity-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.activity-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding-block: 6px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.activity-list strong {
+  font-weight: 500;
+}
+
+.visually-hidden,
+.skip-link:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.skip-link:focus {
+  position: absolute;
+  z-index: 1;
+  padding: 8px;
+  background: var(--color-canvas);
+}
+
+@media (max-width: 610px) {
+  .workspace-bar,
+  .inventory {
+    padding-inline: 12px;
+  }
+
+  .workspace-bar {
+    gap: 6px 12px;
+  }
+
+  .account-nav {
+    margin-inline-start: 0;
+  }
+
+  .identifier-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .identifier-row button {
+    justify-self: start;
+  }
+}
+
+.inventory input[type="checkbox"] {
+  min-height: 0;
+  width: 18px;
+  height: 18px;
+  margin: 1px;
+  accent-color: var(--color-focus);
+  vertical-align: middle;
+}
+
+.inventory label.check-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.transfer-form {
+  max-width: 620px;
+  margin-bottom: 20px;
+}
+
+.transfer-fields {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+
+.mapping-table {
+  max-width: 740px;
+}
+
+.mapping-table th[scope="row"] {
+  background: transparent;
+  border-bottom: 1px solid var(--color-border);
+  white-space: normal;
+}
+
+.count-grid {
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  margin-block: 16px;
+}
+
+.review-toolbar {
+  margin-top: 16px;
+}
+
+.manual-match {
+  margin-top: 8px;
+  max-width: 260px;
+}
+
+.change-grid dd {
+  margin: 2px 0 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.change-grid dt {
+  font-weight: 500;
+}

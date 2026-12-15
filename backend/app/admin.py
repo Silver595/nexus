@@ -46,21 +46,31 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Manage the local NEXUS administrator."
     )
-    parser.add_argument("action", choices=("bootstrap", "recover"))
+    parser.add_argument("action", choices=("bootstrap", "recover", "ensure"))
     args = parser.parse_args()
-    if not sys.stdin.isatty():
-        print("An interactive terminal is required.", file=sys.stderr)
-        return 1
     try:
-        username = normalize_username(input("Administrator username: "))
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", getpass.GetPassWarning)
-            password = validate_new_password(getpass.getpass("New password: "))
-            if password != getpass.getpass("Confirm password: "):
-                raise ValueError("Passwords do not match.")
+        interactive = sys.stdin.isatty()
+        if not interactive and args.action != "ensure":
+            raise ValueError("An interactive terminal is required.")
         db = create_engine(load_settings().database_url, hide_parameters=True)
         try:
-            operation = bootstrap if args.action == "bootstrap" else recover
+            if args.action == "ensure":
+                with db.connect() as connection:
+                    if connection.execute(
+                        text("SELECT EXISTS (SELECT 1 FROM auth_users)")
+                    ).scalar_one():
+                        return 0
+                if not interactive:
+                    raise ValueError(
+                        "Run ./nexus from an interactive terminal to create an administrator."
+                    )
+            username = normalize_username(input("Administrator username: "))
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                password = validate_new_password(getpass.getpass("New password: "))
+                if password != getpass.getpass("Confirm password: "):
+                    raise ValueError("Passwords do not match.")
+            operation = recover if args.action == "recover" else bootstrap
             operation(db, username, password)
         finally:
             db.dispose()
@@ -77,9 +87,9 @@ def main() -> int:
         print(error, file=sys.stderr)
         return 1
     print(
-        "Administrator created."
-        if args.action == "bootstrap"
-        else "Password reset. Sessions revoked."
+        "Password reset. Sessions revoked."
+        if args.action == "recover"
+        else "Administrator created."
     )
     return 0
 

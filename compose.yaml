@@ -1,6 +1,14 @@
 services:
   db:
     image: postgres:18-bookworm
+    command:
+      - postgres
+      - -c
+      - log_error_verbosity=terse
+      - -c
+      - log_min_error_statement=panic
+      - -c
+      - log_parameter_max_length_on_error=0
     environment:
       POSTGRES_DB: nexus
       POSTGRES_PASSWORD: ${NEXUS_DB_BOOTSTRAP_PASSWORD:?set a database bootstrap password}
@@ -38,7 +46,8 @@ services:
     environment:
       NEXUS_DB_HOST: db
       NEXUS_DB_PASSWORD: ${NEXUS_DB_RUNTIME_PASSWORD:?set a database runtime password}
-      NEXUS_ORIGIN: ${NEXUS_ORIGIN:-http://127.0.0.1:8080}
+      NEXUS_IMPORT_UPLOAD_MIB: ${NEXUS_IMPORT_UPLOAD_MIB:-12}
+      NEXUS_ORIGIN: ${NEXUS_ORIGIN:-http://127.0.0.1:${NEXUS_PORT:-8080}}
     depends_on:
       migrate:
         condition: service_completed_successfully

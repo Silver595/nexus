@@ -2,7 +2,7 @@
 
 ## Current sprint
 
-Application foundation and Asset Management. Milestone A and Milestone B verification completed on 2026-12-15. Work stops at the end of Milestone B.
+Application foundation and Asset Management. The foundation, authentication, Asset Management backend, application interface, and delivery verification completed on 2026-12-15.
 
 ## Completed
 
@@ -65,10 +65,30 @@ Administrator creation is available through the local interactive CLI. Session e
 
 Ponytail and Karpathy guided the limited dependency additions, front-to-back verification, and focused fixes. ECC PostgreSQL guidance informed row locking, uniqueness constraints, indexed session lookups, and limited grants. ECC security and verification guidance informed credential handling, race/replay checks, and production-stack tests. Agent Skills performance guidance informed measuring the served bundle and separating login hashing from session-read timings. Anthropic Frontend Design and the installed Impeccable scan informed the flat, accessible form review.
 
+## Milestone C verification
+
+| Check | Result | Evidence or reason |
+| --- | --- | --- |
+| Authentication checkpoint | PASS | Created approved local commit `12da0e4` and confirmed a clean working tree before Milestone C. |
+| Fresh installation and upgrade | PASS | Production Compose created a fresh PostgreSQL 18.7 database through revision 0003. An isolated database at 0002 retained its administrator, active session, and authentication history after upgrading to 0003. |
+| Categories, assets, and attributes | PASS | PostgreSQL integration tests exercised normalized category and asset-code uniqueness, field and profile validation, category edits, registration, edits, retrieval, and archive and restore. Strict attribute input prevents booleans from becoming numeric specifications. |
+| Relational identifiers | PASS | Covered mixed identifiers, dual IMEIs, leading zeros, check digits, scoped serial and service-tag uniqueness, reserved archived identifiers, scope changes, and retention of unchanged identifier rows during edits. |
+| Queries and concurrency | PASS | Covered case-insensitive name and identifier search, literal wildcard handling, combined filters, stable ordering, pagination and counts, concurrent duplicate writes, and stale-version rejection. |
+| Transactions and database grants | PASS | Forced a database activity insert failure and confirmed both asset and identifier rollback. Runtime grants allow activity inserts and deny activity edits or deletion, asset or category deletion, and changes to a category's attribute profile. |
+| Authorization and reliability | PASS | Reused session and CSRF checks. Tested missing, expired and revoked sessions, bad origin or CSRF, bounded requests, sanitized outage responses, and production database recreation with persistent assets, identifiers, activity, and administrator session. |
+| Complete backend regression | PASS | 28 tests passed against PostgreSQL, including all 18 foundation and authentication tests. Ruff lint and formatting passed. |
+| Frontend and browser regression | PASS | TypeScript, ESLint, Prettier, and all six frontend tests passed. Both sandboxed Playwright tests passed against production Compose. The frontend source, verified authentication UI, design system, AL_SLOP.md, and prior migration files stayed intact. |
+| Lockfiles, vulnerability audits, and builds | PASS | Clean npm and uv lockfile installs and production Compose builds succeeded. npm audit reported zero vulnerabilities. uv audit reported no known vulnerabilities or adverse project statuses across 37 packages. |
+| Authenticated backend performance | PASS | Measured 100, 1,000, and 10,000 synthetic assets with four concurrent clients and 48 requests per query and size. All measured p95 values were below 150 ms, with no errors or timeouts. See [Performance](PERFORMANCE.md). |
+| Frontend Asset Management and comprehensive performance checks | NOT RUN | Asset screens are Milestone D. Full application and backup verification is scheduled for Milestone E. |
+
+### Guidance applied in Milestone C
+
+Karpathy and Ponytail guided the use of existing authentication, explicit SQL constraints, and focused changes. ECC PostgreSQL, security review, and verification guidance informed scope changes, transactional audit, runtime grants, tests, and the review. Agent Skills API design and performance guidance informed the bounded REST contract and the measured search-plan improvement. Anthropic Frontend Design and AL_SLOP.md guided preserving the existing browser surface for this backend milestone.
+
 ## Pending
-- C. Asset, category, identifier, concurrency, and audit operations with PostgreSQL integration tests.
-- D. Asset interface and full workflow tests.
-- E. Security and dependency review, keyboard/accessibility verification, backup and restore, and production benchmarks across the three dataset sizes.
+
+Screen-reader testing and measurements on lower-powered devices remain open. The Chromium verification covers keyboard navigation and automated accessibility checks.
 
 ## Future features
 
@@ -77,3 +97,34 @@ Credential management, People and Allocation, import/export, infrastructure, and
 ## Guidance applied
 
 Karpathy Guidelines and Ponytail kept changes limited to demonstrated foundation issues. ECC PostgreSQL and security guidance informed the fresh-database, privilege, persistence, and configuration checks. ECC verification guided the install, lint, test, build, audit, and review sequence. Agent Skills performance guidance informed measuring the JavaScript served by the production container. Anthropic Frontend Design informed the startup screen review against AL_SLOP.md and the approved palette.
+
+## Asset workspace delivery verification
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Production feature journey | PASS | Sandboxed Chromium exercised sign-in, category creation and editing, asset registration and editing, identifiers and specifications, search and filters, refresh, archive and restore, activity, application and database restart, and sign-out. The authentication regression also exercised password change and revocation. |
+| PostgreSQL data integrity and migrations | PASS | 29 backend tests ran against PostgreSQL 18.7. Coverage includes concurrent writes, duplicate constraints, rollback on activity failure, version conflicts, authorization, CSRF, scoped identifiers, and multiple serials. Both a clean migration and the 0003-to-0004 upgrade ran successfully. |
+| Launcher and health | PASS | The default stack upgraded and started at port 8080. A first-run stack generated a private environment file and accepted interactive administrator setup. On the test stack, liveness stayed available during a database stop, readiness returned 503, and readiness recovered after PostgreSQL restarted. |
+| Backup and recovery | PASS | A custom-format dump was restored into an isolated PostgreSQL database. Revision 0004 and counts of categories, assets, identifiers, activity events, and administrators matched. |
+| Production build and regressions | PASS | TypeScript, ESLint, Prettier, Ruff, the production build, six frontend unit tests, and three Playwright tests passed. A clean npm and uv installation used the existing lockfiles. Both dependency audits reported zero known vulnerabilities. |
+| Browser accessibility and design | PASS | The keyboard skip link worked. Axe found zero violations on sign-in, inventory list, asset detail, and editing screens. A 390 px viewport fit the editor without horizontal page overflow. Startup verified local IBM Plex Mono and same-origin resources. Rendered screenshots were reviewed against AL_SLOP.md. |
+| Performance | PASS | 720 authenticated API samples covered 100, 1,000, and 10,000 assets. Browser startup, navigation, input feedback, scroll cadence, and bundle size met the local budgets. See [Performance](PERFORMANCE.md#asset-workspace-delivery). |
+
+Ponytail and Karpathy Guidelines kept the work on the existing feature and stack. Anthropic Frontend Design informed the native forms and compact table. ECC verification and Agent Skills browser guidance informed the production journey, responsive inspection, and accessibility checks.
+
+
+## V0.2 spreadsheet transfers
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Import and export workflow | PASS | Sandboxed Chromium downloaded templates, selected a worksheet and header, mapped columns, skipped a conflicting source row, applied a new asset, approved a CSV update, reopened the filtered XLSX export, downloaded the error report, and checked history and assets after restart. |
+| PostgreSQL and migration | PASS | 39 backend tests passed on a fresh PostgreSQL 18.7 database. Revision 0005 also upgraded the existing installation. Account, asset and identifier counts matched before and after. An isolated backup restore matched revision, inventory, activity, import and row counts. |
+| Integrity and recovery | PASS | Coverage includes normalized duplicate matching, stale and repeated confirmation, audit rollback, source expiry and cleanup, preserved existing values, XLSX and CSV round trips, and bounded malformed-file fixtures. A disconnected upload created no draft. A disconnected execution committed 1,000 rows once. An isolated PostgreSQL stop returned 503, and the accepted preview was still available for the confirmed retry. |
+| Security and accessibility | PASS | Verified session, origin and CSRF enforcement, safe XLSX cell types and CSV escaping, sanitized PostgreSQL logging, and runtime grants. Both dependency audits reported zero known vulnerabilities. Axe found zero violations on the tested inventory and transfer screens. Keyboard navigation and 390 px transfer layout were checked. |
+| Builds and regression tests | PASS | Clean npm and uv lockfile installs, Ruff, TypeScript, ESLint, Prettier, production builds, six frontend tests and four Playwright tests passed. |
+| Spreadsheet capacity | PASS | A 10,000-row, 48-column workbook completed. A separate 10,000-row update run completed. The browser's 10,000-row CSV validation gave initial feedback in 66.1 ms. |
+| Standard-size application budgets | PASS | All common read and browser budgets met in the documented local tests. |
+| Larger-inventory read latency | FAIL | Read p95 reached 154.94 ms during one concurrent import run on more than 40,000 assets. Substring search exceeded the budget at 54,305 active assets without spreadsheet work. See [Performance](PERFORMANCE.md#v02-spreadsheet-transfers). |
+| Manual screen-reader and spreadsheet application checks | NOT RUN | This verification used axe, Chromium keyboard interaction, and OpenPyXL reopening. Manual acceptance will use the user's spreadsheet applications. |
+
+Ponytail and Karpathy Guidelines guided reuse of inventory models and transactions. ECC and Agent Skills informed PostgreSQL checks, secure upload limits, fault injection, and browser verification. The spreadsheet skill informed the OpenPyXL file handling. Anthropic Frontend Design informed the flat worksheet, mapping and review UI.

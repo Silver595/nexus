@@ -69,7 +69,7 @@ it("keeps protected navigation at sign-in and shows a generic login error", asyn
   mount("/account/password");
   completeForm(await loginForm());
   await screen.findByText("Invalid username or password.");
-  expect(screen.queryByText("Service ready.")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Assets" })).toBeNull();
   expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
     "/api/v1/auth/me",
     "/api/v1/auth/login",
@@ -81,18 +81,19 @@ it("waits for backend confirmation, avoids a second session check, and signs out
     if (url.endsWith("/me")) return new Response(null, { status: 401 });
     if (url.endsWith("/login")) return Response.json(session);
     if (url.endsWith("/logout")) return new Response(null, { status: 204 });
-    return Response.json({ status: "ok" });
+    return Response.json({ items: [], total: 0, limit: 50, offset: 0 });
   });
   vi.stubGlobal("fetch", fetcher);
   mount("/");
   completeForm(await loginForm());
-  await screen.findByText("Service ready.");
+  await screen.findByText("No assets match this view.");
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
   await loginForm();
   expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
     "/api/v1/auth/me",
     "/api/v1/auth/login",
-    "/health/ready",
+    "/api/v1/categories?limit=200&offset=0",
+    "/api/v1/assets?",
     "/api/v1/auth/logout",
   ]);
 });

@@ -52,8 +52,9 @@ def reset_auth(owner):
     yield
     with owner.begin() as connection:
         connection.execute(
-            text("TRUNCATE auth_events, auth_sessions, auth_users, auth_rate_limits")
+            text("TRUNCATE auth_events, auth_sessions, auth_rate_limits")
         )
+        connection.execute(text("DELETE FROM auth_users"))
 
 
 @pytest.fixture
