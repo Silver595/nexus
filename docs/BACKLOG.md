@@ -128,3 +128,35 @@ Ponytail and Karpathy Guidelines kept the work on the existing feature and stack
 | Manual screen-reader and spreadsheet application checks | NOT RUN | This verification used axe, Chromium keyboard interaction, and OpenPyXL reopening. Manual acceptance will use the user's spreadsheet applications. |
 
 Ponytail and Karpathy Guidelines guided reuse of inventory models and transactions. ECC and Agent Skills informed PostgreSQL checks, secure upload limits, fault injection, and browser verification. The spreadsheet skill informed the OpenPyXL file handling. Anthropic Frontend Design informed the flat worksheet, mapping and review UI.
+
+## V0.3 credentials
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Credential workflow | PASS | Sandboxed Chromium exercised a linked synthetic credential, password confirmation, masked reveal, clipboard retrieval, versioned replacement, history, archive and restore, vault seal and application restart, and sign-out. |
+| Authorization and persistence | PASS | 44 backend tests passed against fresh PostgreSQL and TLS OpenBao. Coverage included CSRF, origin, revoked or expired sessions, confirmation and access rate limits, policy denials, invalid fields, repeated and concurrent writes, recovery after failure between commits, and fail-closed auditing. Existing installations migrated through 0007. |
+| Failure and recovery | PASS | The application kept inventory accessible during a vault stop. Database outage denied secret access. Token renewal and reauthentication after server-side expiry passed. A paired Raft and PostgreSQL restore in a separate project rejected the wrong share and recovered inventory, links, metadata, history, authorized values, and a pending operation. |
+| Security and accessibility | PASS | Plaintext canaries were absent from PostgreSQL, the vault audit file, application and database logs, and ordinary responses and asset exports. Axe reported zero violations on the credential list, form, and detail screens. Local CLI setup and private TLS were exercised. |
+| Launcher isolation | PASS | Normal startup with deliberately inherited test variables remained at port 8080 on the fixed `nexus` project. The explicit synthetic test project used its separate environment, ports and volumes. |
+| Regression and builds | PASS | Six frontend tests, five Playwright tests, Ruff, ESLint, TypeScript, Prettier, production builds and both dependency audits passed. |
+| Performance | PASS | Credential metadata p95 was at most 29.05 ms with 10,000 synthetic rows. Large-inventory substring search measured 20.77 ms p95. The concurrent import repeat measured 146.78 ms read p95. Index size and write overhead are in [Performance](PERFORMANCE.md#v03-credential-and-inventory-checks). |
+| Manual acceptance | NOT RUN | Verification used synthetic secrets and local browser tests. A real deployment requires independent operator custody and HTTPS at the user-facing origin. |
+
+Karpathy and Ponytail informed the small adapter, session reuse and durable operation design. ECC and Agent Skills informed authorization, audit tests, deployment isolation, query measurement and verification. Anthropic Frontend Design guided the existing table and form treatment.
+
+## V0.4 people and asset allocation
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Directory, reference data and custody | PASS | People, department, designation and location management, single and bulk allocation, transfer, return, archival guards, history, templates, spreadsheets and reports use the existing application and PostgreSQL. |
+| PostgreSQL migration and integrity | PASS | Revision 0008 applied to fresh PostgreSQL and upgraded the existing 0007 database. Tested one active holder under concurrent assignment, stale versions, cycle prevention, runtime grants, asset imports blocked by custody, and transfer rollback when activity failed. |
+| Recovery | PASS | The isolated database outage returned a generic 503 while liveness remained 200. Restart recovered readiness and all 105,050 allocations. A PostgreSQL dump restored into a separate cluster with matching counts for people, assets, current and closed allocations, activity, batch outcomes and imports. |
+| Backend regression | PASS | 50 tests passed using PostgreSQL 18.7 and TLS OpenBao. Six targeted People tests were also run after the archived-reference round-trip fix. |
+| Frontend, browser and accessibility | PASS | Six unit tests and seven sandboxed Chromium journeys passed. The new journeys covered reference data, both sides of custody, a rejected duplicate, transfer, return, bulk actions, CSV import, reports and restart. Axe reported zero violations on five People screens. |
+| Builds and dependencies | PASS | Ruff, TypeScript, ESLint, Prettier, production builds and clean lockfile installations passed. npm and uv audits reported no known vulnerabilities. |
+| Performance | PASS | All measured read and browser budgets passed under the recorded local conditions. Unfiltered allocation history fell from 103.67 ms to 42.69 ms p95. See [Performance](PERFORMANCE.md#v04-people-and-allocation-checks). |
+| Manual acceptance | NOT RUN | Browser and recovery checks use synthetic data. |
+
+Karpathy and Ponytail informed the bounded workflows and reuse of inventory and spreadsheet code. ECC PostgreSQL, security and verification skills informed lock ordering, constraints and failure tests. Agent Skills informed query measurement and accessibility checks. Anthropic Frontend Design guided the compact forms and existing table styling.
+
+The wrap-up rerun on a fresh PostgreSQL database passed 46 backend tests and both People browser journeys, including an application and database restart. The four OpenBao tests used the configured TLS vault in the original full regression run. The wrap-up stack skipped them. The regular application restarted successfully and returned ready on port 8080.

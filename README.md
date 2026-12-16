@@ -159,3 +159,55 @@ On an existing asset, blank mapped cells preserve saved values. Import adds iden
 From **Assets → Export**, choose all active assets, the current filters, selected records, or archived assets. XLSX preserves identifiers as text and includes date and currency formatting. CSV writes Unicode text as UTF-8 with a BOM and prefixes spreadsheet-sensitive text with a single apostrophe. Enable **Restore escaped text in a CSV exported from NEXUS** when re-importing a NEXUS CSV. Spreadsheet editors may reinterpret identifier text if a CSV is opened directly. Use XLSX when editing identifiers in Excel.
 
 The default upload limit is 12 MiB. Set `NEXUS_IMPORT_UPLOAD_MIB` to 1–25 in the private `.env` to change it. The worksheet limits are 10,000 imported rows, 48 columns, 12 worksheets, 500,000 workbook cells, and 64 MiB expanded. Open upload drafts expire after 24 hours.
+
+## Credential vault
+
+Start with `./nexus`. OpenBao runs in server mode on a private Compose network. Its sealed, uninitialized, and unavailable states leave sign-in, inventory, and spreadsheet transfers usable. The local HTTP workspace is for synthetic credentials. Use an HTTPS reverse proxy, an HTTPS `NEXUS_ORIGIN`, and `NEXUS_VAULT_MODE=production` for real credentials.
+
+Use an interactive terminal for first-time setup. Run initialization once. Place the displayed unseal shares and initial operator token into independently protected custody before continuing.
+
+```sh
+./nexus vault-status
+./nexus vault-init
+./nexus vault-unlock
+./nexus vault-configure
+```
+
+Repeat `vault-unlock` for the configured threshold of independent shares, including after a vault restart. `vault-configure` prompts for an operator token and provisions policy, KV versioning and the application identity. Repeat it before the 30-day AppRole SecretID expires to rotate the application identity. Manage the initial root token under your operator recovery procedure. Application startup never initializes or unseals the vault.
+
+**Credentials** supports metadata search, password confirmation for two-minute access, individual reveal and clipboard retrieval, versioned replacement, asset links, archival, and history. A pending vault write can be checked on its detail page. If no write is visible, re-enter the pending fields to resume. A version mismatch requires examining the paired recovery checkpoint. The **Check vault references** action reports missing and unlinked records for operator review.
+
+The launcher reads `.env` and uses the fixed `nexus` project. It removes inherited `NEXUS_*` and `COMPOSE_*` overrides before invoking Compose. To use a disposable PostgreSQL database, vault and loopback ports, explicitly choose a separate environment file and project.
+
+```sh
+./nexus --test nexus-test-local /secure/path/test.env start
+```
+
+Set different `NEXUS_PORT` and `NEXUS_DEV_DB_PORT` values in the test file. Its vault configuration permits synthetic credentials only.
+
+### Paired backup and restoration
+
+Use a protected destination and prevent application writes throughout the checkpoint. Stop the app service with `docker compose stop app` while PostgreSQL and the unlocked vault are running. Take the PostgreSQL custom-format dump described above. Take an [OpenBao Raft snapshot](https://openbao.org/docs/commands/operator/raft/#snapshot-save) with an authorized operator token supplied in an interactive vault shell. Copy the snapshot out with `docker compose cp` and remove the temporary copy from the container. Record the timestamp and checksums for both artifacts. Restart the app after the checkpoint. Archive the separately protected, HMAC-redacted audit file at `/bao/file/audit.jsonl` under your audit-retention policy. The Raft snapshot preserves secrets and audit configuration. The file audit log has its own lifecycle.
+
+For the default Compose project, this saves the Raft snapshot without passing the token on a command line. Run it from the repository in an interactive Bash shell and move the resulting file to the protected checkpoint location.
+
+```bash
+(
+  set -euC -o pipefail
+  umask 077
+  read -r -s -p 'OpenBao operator token: ' operator_token
+  printf '\n'
+  printf '%s\n' "$operator_token" | docker compose exec -T vault sh -c \
+    'IFS= read -r BAO_TOKEN; export BAO_TOKEN; exec bao operator raft snapshot save /tmp/nexus-checkpoint.snap'
+  docker compose exec -T vault cat /tmp/nexus-checkpoint.snap > nexus-vault.snap
+  docker compose exec -T vault rm /tmp/nexus-checkpoint.snap
+)
+```
+
+Restore the paired dump and snapshot to an isolated Compose project. The [Raft restore command](https://openbao.org/docs/commands/operator/raft/#snapshot-restore) supports restoring into a newly initialized replacement vault with `-force` when its current seal keys differ. Stream the snapshot into the replacement vault with `docker compose exec -T vault sh -c 'umask 077; cat > /tmp/restore.snap' < nexus-vault.snap` so the container can read the private file. Obtain the original checkpoint's unseal shares from independent custody. Unseal the restored vault with those shares, reissue the AppRole identity, revoke restored NEXUS sessions, and check the credential links, history, and vault references before enabling access. A metadata-only pending operation can be reconciled or resumed. Keep unseal and operator recovery material separate from both backup artifacts.
+
+## People and allocation
+
+Open **People** to manage the directory and **Reference data** to maintain departments, designations, and location hierarchies. Add assignments from a person or an asset. Asset details show the holder and dates and let you return or transfer the asset. Return damaged assets to maintenance. From a person, use **Bulk assign** or **Bulk return** to review up to 50 assets before choosing strict or valid-only execution.
+
+Use **Import people** for XLSX and UTF-8 CSV templates, worksheet and header selection, review, results and error reports. Keep person codes formatted as text and identify existing people by code. Use active reference names and full location paths such as `Office / Floor / Room`. Blank cells preserve existing values on an update. The directory exports its filtered results, and **Allocation reports** downloads current, historical, returned, department, expected or overdue records as XLSX or CSV. Use a person's report link to export their handover and returns.

@@ -19,17 +19,22 @@ from starlette.responses import StreamingResponse
 from app.assets import store as inventory
 from app.assets.api import read, read_session, write
 from app.assets.models import AssetQuery, Page, PageQuery
+from app.people import spreadsheets as people_import
 from app.spreadsheets import preview, store
 from app.spreadsheets.files import SpreadsheetError, download_file
 from app.spreadsheets.models import (
+    ALIASES,
     ATTRIBUTES,
     FIELDS,
     IDENTIFIERS,
     OPTIONS,
+    PEOPLE_ALIASES,
     Confirm,
     Export,
     ImportJob,
+    ImportQuery,
     ImportRow,
+    ImportTarget,
     Preview,
     Selection,
     Sheet,
@@ -77,16 +82,18 @@ def authenticate_upload(request):
         pass
 
 
-def finish_upload(request, file, name, checksum):
+def finish_upload(request, file, name, checksum, target):
     try:
-        sheets = preview.scan(file, name)
+        sheets = preview.scan(
+            file, name, PEOPLE_ALIASES if target == "people" else ALIASES
+        )
     except SpreadsheetError as error:
         raise spreadsheet_problem(error) from None
     file.seek(0)
     source = file.read()
     with write(request) as (connection, session):
         return store.create_job(
-            connection, session["user_id"], source, name, checksum, sheets
+            connection, session["user_id"], source, name, checksum, sheets, target
         )
 
 
@@ -105,7 +112,9 @@ def finish_upload(request, file, name, checksum):
     },
 )
 async def upload(
-    request: Request, filename: Annotated[str, Query(min_length=1, max_length=255)]
+    request: Request,
+    filename: Annotated[str, Query(min_length=1, max_length=255)],
+    target: ImportTarget = "assets",
 ) -> ImportJob:
     if request.headers.get("content-type") != "application/octet-stream":
         raise inventory.problem(
@@ -153,12 +162,14 @@ async def upload(
                 422, "upload_empty", "Upload is empty or incomplete."
             )
         return await run_in_threadpool(
-            finish_upload, request, file, name, digest.hexdigest()
+            finish_upload, request, file, name, digest.hexdigest(), target
         )
 
 
 @router.get("/imports")
-def history(request: Request, query: Annotated[PageQuery, Query()]) -> Page[ImportJob]:
+def history(
+    request: Request, query: Annotated[ImportQuery, Query()]
+) -> Page[ImportJob]:
     with read_session(request) as (connection, session):
         actor = session["user_id"]
         return store.history(connection, actor, query)
@@ -183,6 +194,7 @@ def sheet(request: Request, id: UUID, selection: Selection) -> Sheet:
                 job["filename"],
                 selection.worksheet,
                 selection.header_row,
+                PEOPLE_ALIASES if job["target"] == "people" else ALIASES,
             )
         except SpreadsheetError as error:
             raise spreadsheet_problem(error) from None
@@ -193,6 +205,10 @@ def validate(request: Request, id: UUID, definition: Preview) -> ImportJob:
     with processing(), write(request) as (connection, session):
         job = store.job_row(connection, session["user_id"], id, source=True, lock=True)
         store.check_draft(job)
+        if definition.target != job["target"]:
+            raise inventory.problem(
+                422, "import_target", "Select a mapping for this import type."
+            )
         if definition.nexus_csv and not job["filename"].lower().endswith(".csv"):
             raise inventory.problem(
                 422,
@@ -201,9 +217,12 @@ def validate(request: Request, id: UUID, definition: Preview) -> ImportJob:
             )
         connection.execute(text("SET LOCAL statement_timeout = '15s'"))
         try:
-            data = preview.validate_rows(
-                connection, job["source"], job["filename"], definition
+            validator = (
+                people_import.validate_rows
+                if job["target"] == "people"
+                else preview.validate_rows
             )
+            data = validator(connection, job["source"], job["filename"], definition)
         except SpreadsheetError as error:
             raise spreadsheet_problem(error) from None
         return store.update_preview(connection, id, definition, data)
@@ -276,7 +295,7 @@ def errors(request: Request, id: UUID):
             [
                 "Worksheet",
                 "Source row",
-                "Asset code",
+                "Person code" if job.target == "people" else "Asset code",
                 "Field",
                 "Reason",
                 "Suggested action",

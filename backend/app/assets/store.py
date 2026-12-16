@@ -500,11 +500,15 @@ def inventory_filter(query: AssetQuery):
             + "%"
         )
         filters.append("""
-            (a.name ILIKE :pattern OR a.asset_code ILIKE :pattern OR a.manufacturer ILIKE :pattern
-            OR a.model ILIKE :pattern OR a.id IN (
-                SELECT i.asset_id FROM asset_identifiers i
-                WHERE i.normalized_value ILIKE :pattern
-            ))
+            a.id IN (
+                SELECT id FROM assets
+                WHERE (name || chr(31) || asset_code || chr(31) || coalesce(manufacturer, '') ||
+                    chr(31) || coalesce(model, '')) ILIKE :pattern
+                    AND (name ILIKE :pattern OR asset_code ILIKE :pattern
+                        OR manufacturer ILIKE :pattern OR model ILIKE :pattern)
+                UNION
+                SELECT asset_id FROM asset_identifiers WHERE normalized_value ILIKE :pattern
+            )
         """)
     where = " AND ".join(filters) if filters else "true"
     direction = "ASC" if query.sort_dir == "asc" else "DESC"

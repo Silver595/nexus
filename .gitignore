@@ -12,3 +12,6 @@ dist/
 playwright-report/
 test-results/
 *.dump
+
+.nexus-vault/
+*.snap

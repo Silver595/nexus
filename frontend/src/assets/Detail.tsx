@@ -1,3 +1,5 @@
+import { AllocationPanel } from "../people/Allocations";
+import { AssetCredentials } from "../credentials/List";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
@@ -195,6 +197,8 @@ export function AssetDetail() {
               <p>No specifications recorded.</p>
             )}
           </section>
+          <AllocationPanel asset={asset} />
+          <AssetCredentials id={asset.id} />
           <ActivityHistory id={asset.id} />
         </>
       )}

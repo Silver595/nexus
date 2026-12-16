@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { label, useCategories, useInventory } from "../assets/api";
 import type { Page } from "../assets/api";
-import { fields, useDownload, useTask } from "./api";
+import { fields, peopleFields, useDownload, useTask } from "./api";
 import type { Definition, Job, Result, Sheet } from "./api";
 import { Pager } from "./Pager";
 
@@ -28,7 +28,10 @@ const resultNames = {
 export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
   const request = useInventory();
   const queries = useQueryClient();
-  const categories = useCategories();
+  const target = job.target ?? "assets";
+  const people = target === "people";
+  const options = people ? peopleFields : fields;
+  const categories = useCategories(!people);
   const savedDraft = queries.getQueryData<WorkingDraft>([
     "inventory",
     "import-drafts",
@@ -58,6 +61,7 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
     () =>
       savedDraft?.definition ??
       job.configuration ?? {
+        target,
         worksheet: sheetName,
         header_row: header,
         mapping: {},
@@ -201,7 +205,7 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
     if (
       dirty ||
       !job.preview_token ||
-      !window.confirm(`Apply this import to up to ${totalReady} assets?`)
+      !window.confirm(`Apply this import to up to ${totalReady} ${target}?`)
     )
       return;
     void task.run(
@@ -216,7 +220,7 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
           },
         });
         record(value);
-        void queries.invalidateQueries({ queryKey: ["inventory", "assets"] });
+        void queries.invalidateQueries({ queryKey: ["inventory", target] });
         setOffset(0);
         setResultCategory("");
       },
@@ -270,7 +274,7 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
       {job.status === "expired" && (
         <p>
           This upload was discarded or expired.{" "}
-          <Link to="/assets/imports">Upload another spreadsheet</Link>.
+          <Link to={`/${target}/imports`}>Upload another spreadsheet</Link>.
         </p>
       )}
       {!closed && !showingReview && (
@@ -404,7 +408,7 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                                 }}
                               >
                                 <option value="">Ignore</option>
-                                {Object.entries(fields).map(([key, value]) => (
+                                {Object.entries(options).map(([key, value]) => (
                                   <option key={key} value={key}>
                                     {value}
                                   </option>
@@ -417,58 +421,19 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                     </table>
                   </div>
                   <div className="inventory-form transfer-form">
-                    <label>
-                      Default category for new rows with no category
-                      <select
-                        value={definition.default_category ?? ""}
-                        onChange={(event) =>
-                          change({
-                            default_category: event.target.value || null,
-                          })
-                        }
-                      >
-                        <option value="">No default category</option>
-                        {categories.data?.map((category) => (
-                          <option key={category.id} value={category.id}>
-                            {category.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {categories.isError && (
-                      <p role="alert">
-                        Could not load categories.{" "}
-                        <button onClick={() => void categories.refetch()}>
-                          Retry
-                        </button>
-                      </p>
-                    )}
-                    {categories.data?.length === 0 && (
-                      <p>
-                        <Link to="/categories">Create a category</Link> before
-                        importing new assets.
-                      </p>
-                    )}
-                    <details>
-                      <summary>Map category names from the file</summary>
-                      <div className="inventory-toolbar">
+                    {!people && (
+                      <>
                         <label>
-                          Source category
-                          <input
-                            maxLength={80}
-                            value={alias}
-                            onChange={(event) => setAlias(event.target.value)}
-                          />
-                        </label>
-                        <label>
-                          Existing category
+                          Default category for new rows with no category
                           <select
-                            value={aliasCategory}
+                            value={definition.default_category ?? ""}
                             onChange={(event) =>
-                              setAliasCategory(event.target.value)
+                              change({
+                                default_category: event.target.value || null,
+                              })
                             }
                           >
-                            <option value="">Choose a category</option>
+                            <option value="">No default category</option>
                             {categories.data?.map((category) => (
                               <option key={category.id} value={category.id}>
                                 {category.name}
@@ -476,46 +441,98 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                             ))}
                           </select>
                         </label>
-                        <button
-                          type="button"
-                          className="secondary"
-                          disabled={!alias.trim() || !aliasCategory}
-                          onClick={() => {
-                            change({
-                              category_aliases: {
-                                ...definition.category_aliases,
-                                [alias.trim()]: aliasCategory,
-                              },
-                            });
-                            setAlias("");
-                          }}
-                        >
-                          Add category mapping
-                        </button>
-                      </div>
-                      {Object.entries(definition.category_aliases).map(
-                        ([from, to]) => (
-                          <p key={from}>
-                            {from} maps to{" "}
-                            {categoriesById.get(to) ?? "unavailable category"}{" "}
-                            <button
-                              className="secondary"
-                              type="button"
-                              aria-label={`Remove category mapping for ${from}`}
-                              onClick={() => {
-                                const aliases = {
-                                  ...definition.category_aliases,
-                                };
-                                delete aliases[from];
-                                change({ category_aliases: aliases });
-                              }}
-                            >
-                              Remove
+                        {categories.isError && (
+                          <p role="alert">
+                            Could not load categories.{" "}
+                            <button onClick={() => void categories.refetch()}>
+                              Retry
                             </button>
                           </p>
-                        ),
-                      )}
-                    </details>
+                        )}
+                        {categories.data?.length === 0 && (
+                          <p>
+                            <Link to="/categories">Create a category</Link>{" "}
+                            before importing new assets.
+                          </p>
+                        )}
+                        <details>
+                          <summary>Map category names from the file</summary>
+                          <div className="inventory-toolbar">
+                            <label>
+                              Source category
+                              <input
+                                maxLength={80}
+                                value={alias}
+                                onChange={(event) =>
+                                  setAlias(event.target.value)
+                                }
+                              />
+                            </label>
+                            <label>
+                              Existing category
+                              <select
+                                value={aliasCategory}
+                                onChange={(event) =>
+                                  setAliasCategory(event.target.value)
+                                }
+                              >
+                                <option value="">Choose a category</option>
+                                {categories.data?.map((category) => (
+                                  <option key={category.id} value={category.id}>
+                                    {category.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <button
+                              type="button"
+                              className="secondary"
+                              disabled={!alias.trim() || !aliasCategory}
+                              onClick={() => {
+                                change({
+                                  category_aliases: {
+                                    ...definition.category_aliases,
+                                    [alias.trim()]: aliasCategory,
+                                  },
+                                });
+                                setAlias("");
+                              }}
+                            >
+                              Add category mapping
+                            </button>
+                          </div>
+                          {Object.entries(definition.category_aliases).map(
+                            ([from, to]) => (
+                              <p key={from}>
+                                {from} maps to{" "}
+                                {categoriesById.get(to) ??
+                                  "unavailable category"}{" "}
+                                <button
+                                  className="secondary"
+                                  type="button"
+                                  aria-label={`Remove category mapping for ${from}`}
+                                  onClick={() => {
+                                    const aliases = {
+                                      ...definition.category_aliases,
+                                    };
+                                    delete aliases[from];
+                                    change({ category_aliases: aliases });
+                                  }}
+                                >
+                                  Remove
+                                </button>
+                              </p>
+                            ),
+                          )}
+                        </details>
+                      </>
+                    )}
+                    {people && (
+                      <p>
+                        Use active department and designation names, and full
+                        location paths. Blank cells preserve existing values.
+                      </p>
+                    )}
                     {csv && (
                       <label className="check-control">
                         <input
@@ -662,7 +679,9 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                     <thead>
                       <tr>
                         <th scope="col">Row</th>
-                        <th scope="col">Asset code</th>
+                        <th scope="col">
+                          {people ? "Person code" : "Asset code"}
+                        </th>
                         <th scope="col">Result</th>
                         <th scope="col">Review</th>
                         {!complete && <th scope="col">Skip</th>}
@@ -678,13 +697,15 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                               ? "Created"
                               : complete && row.category === "update"
                                 ? "Updated"
-                                : resultNames[row.category]}
+                                : people && row.category === "new"
+                                  ? "New person"
+                                  : resultNames[row.category]}
                           </td>
                           <td>
                             {row.reason && (
                               <p>
                                 {row.field
-                                  ? `${fields[row.field] ?? label(row.field)}: `
+                                  ? `${options[row.field] ?? label(row.field)}: `
                                   : ""}
                                 {row.reason}
                               </p>
@@ -693,9 +714,11 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                               <ChangeDetails
                                 row={row}
                                 categories={categoriesById}
+                                people={people}
                               />
                             )}
                             {!complete &&
+                              !people &&
                               ["new", "invalid", "conflict"].includes(
                                 row.category,
                               ) && (
@@ -784,7 +807,7 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
               </label>
               <p>
                 {mode === "strict"
-                  ? "Every unskipped row must pass validation before any assets are saved."
+                  ? "Every unskipped row must pass validation before records are saved."
                   : "Rejected and unapproved rows will be listed in the results."}
               </p>
               {!!job.counts.update && (
@@ -795,7 +818,8 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                     disabled={!!task.pending}
                     onChange={(event) => setApprove(event.target.checked)}
                   />
-                  Approve {job.counts.update} existing asset updates
+                  Approve {job.counts.update} existing{" "}
+                  {people ? "person" : "asset"} updates
                 </label>
               )}
               <div>
@@ -809,7 +833,9 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
           )}
           {complete && (
             <p>
-              <Link to="/assets">View asset inventory</Link>
+              <Link to={`/${target}`}>
+                {people ? "View people directory" : "View asset inventory"}
+              </Link>
             </p>
           )}
         </>
@@ -821,10 +847,20 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
 function ChangeDetails({
   row,
   categories,
+  people,
 }: {
   row: Result;
+  people: boolean;
   categories: Map<string, string>;
 }) {
+  const labels = people
+    ? ({
+        ...peopleFields,
+        department_id: "Department",
+        designation_id: "Designation",
+        location_id: "Location",
+      } as Record<string, string>)
+    : fields;
   const display = (key: string, value: unknown) => {
     if (value === null || value === undefined) return "—";
     if (key === "category_id")
@@ -848,13 +884,21 @@ function ChangeDetails({
   };
   return (
     <details>
-      <summary>{row.before ? "Before and after" : "Proposed asset"}</summary>
+      <summary>
+        {row.before
+          ? "Before and after"
+          : people
+            ? "Proposed person"
+            : "Proposed asset"}
+      </summary>
       <dl className="change-grid">
         {Object.entries(row.changes ?? {})
-          .filter(([, value]) => row.before || value !== null)
+          .filter(([key, value]) =>
+            row.before ? !people || key in row.before : value !== null,
+          )
           .map(([key, value]) => (
             <div key={key}>
-              <dt>{fields[key] ?? label(key)}</dt>
+              <dt>{labels[key] ?? label(key)}</dt>
               {row.before && <dd>Before: {display(key, row.before[key])}</dd>}
               <dd>
                 {row.before ? "After: " : ""}

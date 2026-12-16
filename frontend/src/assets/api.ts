@@ -141,14 +141,16 @@ export function useInventory() {
         detail?.code ?? "",
       );
     }
+    if (response.status === 204) return undefined as T;
     return (download ? response.blob() : response.json()) as Promise<T>;
   };
 }
 
-export function useCategories() {
+export function useCategories(enabled = true) {
   const request = useInventory();
   return useQuery({
     queryKey: ["inventory", "categories"],
+    enabled,
     staleTime: 30_000,
     retry: false,
     queryFn: async ({ signal }) => {

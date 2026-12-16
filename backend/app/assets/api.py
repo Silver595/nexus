@@ -59,6 +59,28 @@ router = APIRouter(
 )
 
 CONFLICTS = {
+    "people_code_key": ("duplicate_person_code", "A person already uses this code."),
+    "departments_name_key": (
+        "duplicate_department",
+        "A department already uses this name.",
+    ),
+    "designations_name_key": (
+        "duplicate_designation",
+        "A designation already uses this name.",
+    ),
+    "locations_name_key": (
+        "duplicate_location",
+        "This parent already has a location with that name.",
+    ),
+    "allocations_current": ("already_allocated", "This asset is already assigned."),
+    "allocated_asset_state": (
+        "allocated_asset_state",
+        "Return or transfer this asset before changing its allocation status.",
+    ),
+    "allocated_person_state": (
+        "allocated_person_state",
+        "Return or transfer outstanding assets first.",
+    ),
     "asset_category_name_key": (
         "duplicate_category",
         "A category already uses this name.",

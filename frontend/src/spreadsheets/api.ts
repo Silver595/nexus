@@ -2,7 +2,9 @@ import { useRef, useState } from "react";
 import { useInventory } from "../assets/api";
 
 export type Worksheet = { name: string; header_row: number };
+export type ImportTarget = "people" | "assets";
 export type Definition = {
+  target?: ImportTarget;
   worksheet: string;
   header_row: number;
   mapping: Record<number, string>;
@@ -13,6 +15,7 @@ export type Definition = {
   nexus_csv: boolean;
 };
 export type Job = {
+  target?: ImportTarget;
   id: string;
   filename: string;
   checksum: string;
@@ -122,4 +125,19 @@ export const fields: Record<string, string> = {
   "spec.management_ip": "Spec: Management IP",
   "spec.firmware_version": "Spec: Firmware version",
   clear_fields: "Clear fields",
+};
+
+export const peopleFields: Record<string, string> = {
+  person_code: "Person code",
+  full_name: "Full name",
+  email: "Email",
+  phone: "Phone",
+  department: "Department",
+  designation: "Designation",
+  location: "Location",
+  employment_type: "Employment type",
+  status: "Status",
+  joined_at: "Joined at",
+  left_at: "Left at",
+  notes: "Notes",
 };

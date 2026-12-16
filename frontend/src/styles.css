@@ -510,3 +510,65 @@ button:not(:disabled) {
 .change-grid dt {
   font-weight: 500;
 }
+
+.vault-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+}
+
+.vault-status p {
+  margin: 0;
+}
+
+.secret-line {
+  align-items: center;
+}
+
+.secret-line > span:first-child {
+  flex-basis: 10rem;
+}
+
+.secret-value {
+  width: min(100%, 44rem);
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 8px;
+  margin: 0;
+  background: var(--color-surface);
+  font: inherit;
+}
+
+.association-search {
+  margin-top: 12px;
+}
+
+.people-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.selector {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+.people-export {
+  align-items: end;
+  margin-top: 16px;
+}
+
+.people-export label {
+  max-width: 12rem;
+}
+
+.allocation-table time {
+  white-space: nowrap;
+}

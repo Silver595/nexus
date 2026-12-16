@@ -5,6 +5,12 @@ import { Categories } from "../assets/Categories";
 import { AssetDetail } from "../assets/Detail";
 import { AssetEditor } from "../assets/Editor";
 import { AssetsList } from "../assets/List";
+import { CredentialDetail, NewCredential } from "../credentials/Detail";
+import { CredentialsList } from "../credentials/List";
+import { AllocationReports } from "../people/Allocations";
+import { Directory } from "../people/Directory";
+import { PersonDetail, PersonEditor } from "../people/People";
+import { References } from "../people/References";
 import { AssetExport, TransferJob, Transfers } from "../spreadsheets/Transfers";
 import { AuthError, getSession, sessionKey, signOut } from "./api";
 import type { Session } from "./api";
@@ -99,6 +105,20 @@ export function App() {
         <Route path="/assets/export" element={<AssetExport />} />
         <Route path="/assets/:id" element={<AssetDetail />} />
         <Route path="/assets/:id/edit" element={<AssetEditor />} />
+        <Route path="/credentials" element={<CredentialsList />} />
+        <Route path="/credentials/new" element={<NewCredential />} />
+        <Route path="/credentials/:id" element={<CredentialDetail />} />
+        <Route path="/people" element={<Directory />} />
+        <Route path="/people/new" element={<PersonEditor />} />
+        <Route path="/people/references" element={<References />} />
+        <Route path="/people/reports" element={<AllocationReports />} />
+        <Route path="/people/imports" element={<Transfers target="people" />} />
+        <Route
+          path="/people/imports/:id"
+          element={<TransferJob target="people" />}
+        />
+        <Route path="/people/:id" element={<PersonDetail />} />
+        <Route path="/people/:id/edit" element={<PersonEditor />} />
         <Route path="/categories" element={<Categories />} />
         <Route
           path="/account/password"
@@ -156,6 +176,8 @@ function Workspace({
           <nav className="workspace-nav" aria-label="Inventory">
             <NavLink to="/assets">Assets</NavLink>
             <NavLink to="/categories">Categories</NavLink>
+            <NavLink to="/people">People</NavLink>
+            <NavLink to="/credentials">Credentials</NavLink>
           </nav>
           <nav className="workspace-nav account-nav" aria-label="Account">
             <NavLink to="/account/password">Change password</NavLink>

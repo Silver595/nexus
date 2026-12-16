@@ -122,3 +122,45 @@ One additional authenticated client repeatedly requested a 50-row active list ov
 All measured reads returned successfully. The 15-column, 10,000-row concurrent run exceeded the 150 ms target by 4.94 ms. The database had more than 40,000 assets during that phase. With no import running and 54,305 active records, 30 sequential authenticated requests per query measured p95 of 45.46 ms for listing, 54.89 ms for combined filters, and 63.99 ms for sorting. Substring search took 331.06 ms at that size. EXPLAIN ANALYZE showed an asset-table scan and a parallel scan of identifier values, with 155.71 ms spent in the database count alone. A separate production-style test with 11,102 active records measured p95 of 11.56 ms for listing, 72.15 ms for substring search, 15.72 ms for combined filters, and 25.02 ms for sorting, using the same 30-request methodology. Substring search remains a larger-inventory bottleneck.
 
 Sandboxed Chromium 158.0.8127.18 ran on the warmed local stack at 1280×800. Using the prior browser methodology, cold authenticated startup p95 was 190.9 ms across eight fresh contexts, warm detail navigation p95 was 115.4 ms across ten navigations, Add identifier feedback p95 was 68.0 ms across ten interactions, and scroll cadence averaged 60.0 FPS across 120 frames. One 10,000-row CSV browser run showed the validation status after 66.1 ms and displayed the first results after 865.9 ms. The job view fit the 390 px viewport without horizontal page overflow. The production JavaScript served at port 8080 measured 107,293 bytes with `gzip -nc`. The browser measurements met the local budgets.
+
+## V0.3 credential and inventory checks
+
+Measured on 2026-12-15 on the same Ryzen 7 5800H host with the rootless Podman production images, PostgreSQL 18.7 and OpenBao 2.7.3 over verified TLS. Credential metadata measurements used 40 warmed authenticated loopback requests per query and size, one client and a 50-record page. Synthetic rows exercised metadata only.
+
+| Synthetic credentials | List p95 | Substring search p95 | Filter and expiry-sort p95 |
+| ---: | ---: | ---: | ---: |
+| 100 | 4.38 ms | 3.34 ms | 4.71 ms |
+| 1,000 | 5.02 ms | 6.26 ms | 4.92 ms |
+| 10,000 | 9.96 ms | 29.05 ms | 7.71 ms |
+
+Password confirmation retained the existing Argon2id settings. Its five requests measured 139.04 ms median and 155.55 ms p95. Fifteen single-field retrievals, including TLS, authorization and the audit commit, measured 7.77 ms median and 15.40 ms p95.
+
+At 54,305 active assets, the same synthetic substring changed from 331.06 ms p95 in the V0.2 run to 20.77 ms over 40 requests. The active list measured 33.52 ms p95. In EXPLAIN ANALYZE on that dataset, the count moved from 160.97 ms to 7.87 ms, with both trigram indexes used. The inventory text and identifier indexes occupied 5,728 KiB and 9,880 KiB. A warmed 2,000-asset write took 67.59 ms before and 110.39 ms after indexing. For 2,000 identifiers, the median of three warmed insert trials was 37.83 ms without the new identifier index and 62.66 ms with it. Write trials were isolated and rolled back.
+
+During preview, apply and XLSX export of a new 10,000-row, 15-column workbook starting with 54,305 active assets, a concurrent client measured 146.78 ms list p95 across 104 requests without errors. The earlier V0.2 run measured 154.94 ms. This repeat met the budget under its documented conditions. The runs used different initial inventory sizes and do not isolate a causal improvement for unfiltered reads.
+
+Sandboxed Chromium 158.0.8127.18 measured 166.6 ms cold authenticated load p95 across eight fresh contexts, 168.4 ms warm credential navigation p95 across ten interactions, and 63.1 ms edit feedback p95 across ten interactions. A 120-frame trace averaged 60.0 FPS. Production JavaScript measured 112,241 bytes with `gzip -nc`. Keyboard and automated accessibility checks passed, and the detail page fit a 390 px viewport.
+
+## V0.4 people and allocation checks
+
+Measured on the Ryzen 7 5800H host with 16 logical CPUs and 14.9 GiB RAM. The production images ran in rootless Podman with PostgreSQL 18.7 on loopback. The initial fixture contained 10,000 people, 50,000 assets, 100,000 closed allocations and 5,000 active allocations. Each timed read used an authenticated connection, 3 warm-ups and 40 samples at concurrency 1 with 50 records per page. No errors or timeouts occurred.
+
+| Read | Median | p95 |
+| --- | ---: | ---: |
+| People directory | 16.48 ms | 18.38 ms |
+| People substring search | 6.61 ms | 8.25 ms |
+| Department and employment filters | 6.18 ms | 7.30 ms |
+| Inventory substring search | 10.69 ms | 13.01 ms |
+| Current holder by asset | 4.06 ms | 4.99 ms |
+| History by person | 4.72 ms | 5.75 ms |
+| Unfiltered allocation history, initial | 100.02 ms | 103.67 ms |
+| Unfiltered allocation history, optimized | 40.81 ms | 42.69 ms |
+| Overdue returns | 7.40 ms | 8.63 ms |
+
+For unfiltered history, EXPLAIN ANALYZE on the same dataset reduced the SQL fetch from 87.66 ms to 29.24 ms by paginating allocations before joining display data. This required no additional index. The optimized HTTP run included the additional 50 active allocations and 1,000 people created by the concurrent-write checks. Name and department conditions still apply before pagination when needed.
+
+A 1,000-person CSV took 33.93 ms to upload and inspect, 72.01 ms to preview and 123.64 ms to apply. Nine concurrent directory reads overlapped that write with a 37.65 ms p95. A strict 50-asset bulk assignment took 208.96 ms. Eleven overlapping directory reads during that batch measured 20.10 ms p95. Each overlap used a separate reader and writer with no errors.
+
+Sandboxed Chromium 158.0.8127.18 measured 205.1 ms p95 for cold authenticated directory load over eight fresh contexts, 99.6 ms p95 for warm person navigation over ten interactions and 94.3 ms p95 for allocation-form feedback over ten interactions. Timings include two animation frames after the target became visible. A 120-frame scroll trace averaged 60.01 FPS. The directory fit a 390 px viewport, and the browser loaded the two self-hosted IBM Plex Mono files. These are local synthetic measurements.
+
+The final production JavaScript bundle was 119,414 bytes using `gzip -nc`.

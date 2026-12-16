@@ -5,7 +5,8 @@ from uuid import UUID
 
 from pydantic import Field, field_validator, model_validator
 
-from app.assets.models import Input
+from app.assets.models import Input, PageQuery
+from app.people.models import PEOPLE_FIELDS
 from app.spreadsheets.files import MAX_COLUMNS, MAX_HEADER, MAX_ROWS
 
 FIELDS = {
@@ -82,12 +83,27 @@ for kind, (title, limit) in IDENTIFIERS.items():
         ALIASES[kind + str(n)] = kind
 
 
+ImportTarget = Literal["assets", "people"]
+PEOPLE_OPTIONS = dict(PEOPLE_FIELDS)
+PEOPLE_ALIASES = {token(label): field for field, label in PEOPLE_FIELDS} | {
+    "name": "full_name",
+    "employeeid": "person_code",
+    "personid": "person_code",
+    "code": "person_code",
+}
+
+
+class ImportQuery(PageQuery):
+    target: ImportTarget = "assets"
+
+
 class Selection(Input):
     worksheet: str = Field(min_length=1, max_length=31)
     header_row: int = Field(default=1, ge=1, le=MAX_HEADER)
 
 
 class Preview(Selection):
+    target: ImportTarget = "assets"
     mapping: dict[int, str] = Field(default_factory=dict, max_length=MAX_COLUMNS)
     default_category: UUID | None = None
     category_aliases: dict[str, UUID] = Field(default_factory=dict, max_length=100)
@@ -97,9 +113,14 @@ class Preview(Selection):
 
     @model_validator(mode="after")
     def valid_definition(self):
+        if self.target == "people" and (
+            self.default_category or self.category_aliases or self.match_codes
+        ):
+            raise ValueError("People imports match only by person code.")
+        options = PEOPLE_OPTIONS if self.target == "people" else OPTIONS
         counts: dict[str, int] = {}
         for position, field in self.mapping.items():
-            if not 1 <= position <= MAX_COLUMNS or field not in OPTIONS:
+            if not 1 <= position <= MAX_COLUMNS or field not in options:
                 raise ValueError("Invalid mapped column.")
             counts[field] = counts.get(field, 0) + 1
             if counts[field] > (IDENTIFIERS[field][1] if field in IDENTIFIERS else 1):
@@ -151,6 +172,7 @@ class StoredPreview(Preview):
 
 
 class ImportJob(Input):
+    target: ImportTarget = "assets"
     id: UUID
     filename: str
     checksum: str

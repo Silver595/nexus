@@ -39,6 +39,9 @@ INVENTORY_PATHS = (
     "/api/v1/assets",
     "/api/v1/categories",
     "/api/v1/activity",
+    "/api/v1/credentials",
+    "/api/v1/people",
+    "/api/v1/allocations",
     UPLOAD_PATH,
 )
 router = APIRouter(prefix=PREFIX, tags=["authentication"])
@@ -74,6 +77,8 @@ class AuthBoundary:
             limit = INVENTORY_BODY_MAX if inventory else BODY_MAX
             if scope["path"].startswith(UPLOAD_PATH + "/"):
                 limit = 256 * 1024
+            if scope["path"].startswith("/api/v1/credentials"):
+                limit = 112 * 1024
             headers = Headers(scope=scope)
             if not inventory and headers.getlist("origin") != [self.origin]:
                 await JSONResponse({"detail": "Invalid request origin."}, 403)(

@@ -18,6 +18,7 @@ RUN uv sync --locked --no-dev
 COPY backend/app ./app
 COPY backend/alembic.ini ./
 COPY backend/migrations ./migrations
+RUN install -d -m 0700 -o 10001 -g 10001 /run/nexus-vault
 USER 10001:10001
 EXPOSE 8000
 CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--no-access-log"]

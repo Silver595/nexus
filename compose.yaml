@@ -39,6 +39,22 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
+  vault:
+    image: ghcr.io/openbao/openbao:2.7.3@sha256:b9418c63e2185157d8ee8689a8a93265d5aadad677d6320156172bd42ad3b10b
+    entrypoint: ["bao"]
+    command: ["server", "-config=/etc/nexus/bao.hcl"]
+    user: "0:0"
+    environment:
+      BAO_ADDR: https://127.0.0.1:8200
+      BAO_CACERT: /etc/bao-tls/cert.pem
+    volumes:
+      - nexus-vault:/bao/file
+      - ./infra/bao.hcl:/etc/nexus/bao.hcl:ro
+      - ${NEXUS_VAULT_TLS_DIR:-./.nexus-vault/nexus/tls}:/etc/bao-tls:ro
+    networks: [vault]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
   app:
     build:
       context: .
@@ -46,11 +62,19 @@ services:
     environment:
       NEXUS_DB_HOST: db
       NEXUS_DB_PASSWORD: ${NEXUS_DB_RUNTIME_PASSWORD:?set a database runtime password}
+      NEXUS_VAULT_URL: https://vault:8200
+      NEXUS_VAULT_CA: /etc/nexus-vault-ca.pem
+      NEXUS_VAULT_IDENTITY: /run/nexus-vault/identity.json
+      NEXUS_VAULT_MODE: ${NEXUS_VAULT_MODE:-synthetic}
       NEXUS_IMPORT_UPLOAD_MIB: ${NEXUS_IMPORT_UPLOAD_MIB:-12}
       NEXUS_ORIGIN: ${NEXUS_ORIGIN:-http://127.0.0.1:${NEXUS_PORT:-8080}}
     depends_on:
       migrate:
         condition: service_completed_successfully
+    networks: [default, vault]
+    volumes:
+      - nexus-vault-approle:/run/nexus-vault
+      - ${NEXUS_VAULT_TLS_DIR:-./.nexus-vault/nexus/tls}/cert.pem:/etc/nexus-vault-ca.pem:ro
     ports:
       - "127.0.0.1:${NEXUS_PORT:-8080}:8000"
     healthcheck:
@@ -68,3 +92,9 @@ services:
 
 volumes:
   nexus-db:
+  nexus-vault:
+  nexus-vault-approle:
+
+networks:
+  vault:
+    internal: true

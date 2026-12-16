@@ -9,7 +9,7 @@ const backend = fileURLToPath(new URL("../../backend/", import.meta.url));
 
 async function audit(page: Page) {
   if (!process.env.NEXUS_E2E_AXE) return;
-  await page.addScriptTag({ path: process.env.NEXUS_E2E_AXE });
+  await page.evaluate(readFileSync(process.env.NEXUS_E2E_AXE, "utf8"));
   const violations = await page.evaluate(async () => {
     const axe = (
       window as unknown as {
@@ -154,7 +154,12 @@ sys.stdout.buffer.write(out.getvalue())
   await page.getByLabel("Search assets").fill(code);
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(page.getByRole("link", { name: code })).toBeVisible();
-  await expect(page.getByRole("cell", { name: "000047" })).toBeVisible();
+  const imported = page.getByRole("row").filter({
+    has: page.getByRole("link", { name: code, exact: true }),
+  });
+  await expect(
+    imported.getByRole("cell", { name: "000047", exact: true }),
+  ).toBeVisible();
 
   await page.getByRole("link", { name: "Import", exact: true }).click();
   await page.getByLabel("Spreadsheet", { exact: true }).setInputFiles({
@@ -191,7 +196,10 @@ sys.stdout.buffer.write(out.getvalue())
   await page.getByLabel("Search assets").fill(code);
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(
-    page.getByRole("cell", { name: "Field workstation updated" }),
+    imported.getByRole("cell", {
+      name: "Field workstation updated",
+      exact: true,
+    }),
   ).toBeVisible();
 
   await page.getByRole("link", { name: "Export", exact: true }).click();
@@ -247,7 +255,10 @@ with open(sys.argv[1], "rb") as file:
     await page.getByLabel("Search assets").fill(code);
     await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(
-      page.getByRole("cell", { name: "Field workstation updated" }),
+      imported.getByRole("cell", {
+        name: "Field workstation updated",
+        exact: true,
+      }),
     ).toBeVisible();
   }
   expect(errors).toEqual([]);

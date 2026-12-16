@@ -3,11 +3,25 @@ set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
+project=nexus
+env_file=.env
+test_stack=false
+if [[ ${1:-} == --test ]]; then
+    if [[ $# -lt 3 || ! $2 =~ ^nexus-test-[a-z0-9]+(-[a-z0-9]+)*$ || ! -f $3 || $3 -ef .env ]]; then
+        printf 'Use --test nexus-test-NAME FILE with a separate environment file.\n' >&2
+        exit 2
+    fi
+    project=$2 env_file=$(realpath -- "$3") test_stack=true
+    shift 3
+fi
 action=${1:-start}
+# Compose gives exported values precedence over --env-file.
+for name in "${!NEXUS_@}" "${!COMPOSE_@}"; do unset "$name"; done
+export NEXUS_VAULT_TLS_DIR="$PWD/.nexus-vault/$project/tls"
 
 usage() {
     cat <<'EOF'
-Usage: ./nexus [command]
+Usage: ./nexus [--test nexus-test-NAME ENV_FILE] [command]
 
   start    Start NEXUS and set up the administrator on first run (default)
   stop     Stop NEXUS and keep the database
@@ -26,7 +40,7 @@ if [[ $# -gt 1 ]]; then
 fi
 case $action in
     help|-h|--help) usage; exit ;;
-    start|stop|restart|status|logs|recover|open) ;;
+    start|stop|restart|status|logs|recover|open|vault-init|vault-unlock|vault-status|vault-configure) ;;
     *) usage >&2; exit 2 ;;
 esac
 
@@ -41,16 +55,33 @@ if ! docker info >/dev/null 2>&1; then
     docker info >/dev/null
 fi
 
-project=${COMPOSE_PROJECT_NAME:-nexus}
-compose=(docker compose -p "$project" -f compose.yaml)
+compose=(docker compose --env-file "$env_file" -p "$project" -f compose.yaml)
+if $test_stack; then
+    compose+=(-f compose.dev.yaml)
+    export NEXUS_VAULT_MODE=synthetic
+fi
 
 case $action in
+    vault-init|vault-unlock|vault-configure)
+        if [[ ! -t 0 || ! -t 1 ]]; then
+            printf 'Use an interactive terminal for vault administration.\n' >&2
+            exit 1
+        fi
+        case $action in
+            vault-init) exec "${compose[@]}" exec vault bao operator init ;;
+            vault-unlock) exec "${compose[@]}" exec vault bao operator unseal ;;
+            vault-configure) exec "${compose[@]}" exec app python -m app.credentials.provision ;;
+        esac
+        ;;
+    vault-status)
+        exec "${compose[@]}" exec -T vault bao status
+        ;;
     stop)
         "${compose[@]}" down
         exit
         ;;
     status)
-        for service in app db; do
+        for service in app db vault; do
             containers=$(docker ps -aq --filter "label=com.docker.compose.project=$project" \
                 --filter "label=com.docker.compose.service=$service")
             state=stopped
@@ -79,10 +110,10 @@ case $action in
         ;;
 esac
 
-if [[ ! -e .env && ! -L .env && -z ${NEXUS_DB_BOOTSTRAP_PASSWORD:-}${NEXUS_DB_MIGRATOR_PASSWORD:-}${NEXUS_DB_RUNTIME_PASSWORD:-} ]]; then
+if [[ ! -e .env && ! -L .env ]] && ! $test_stack; then
     volumes=$(docker volume ls -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.volume=nexus-db")
     if [[ -n $volumes ]]; then
-        printf 'An existing NEXUS database needs its original .env or database passwords.\n' >&2
+        printf 'An existing NEXUS database needs its original .env.\n' >&2
         exit 1
     fi
     umask 077
@@ -98,10 +129,33 @@ if [[ ! -e .env && ! -L .env && -z ${NEXUS_DB_BOOTSTRAP_PASSWORD:-}${NEXUS_DB_MI
     trap - EXIT
 fi
 
+if [[ ! -s "$NEXUS_VAULT_TLS_DIR/cert.pem" || ! -s "$NEXUS_VAULT_TLS_DIR/key.pem" ]]; then
+    if [[ -e "$NEXUS_VAULT_TLS_DIR" ]]; then
+        printf 'Vault TLS files are incomplete. Restore the certificate and key before starting.\n' >&2
+        exit 1
+    fi
+    tls_parent=$(dirname -- "$NEXUS_VAULT_TLS_DIR")
+    install -d -m 700 -- "$tls_parent"
+    tls_temp=$(mktemp -d "$tls_parent/.tls.XXXXXX")
+    trap 'rm -f -- "$tls_temp/cert.pem" "$tls_temp/key.pem"; rmdir -- "$tls_temp"' EXIT
+    (umask 077; openssl req -x509 -newkey rsa:3072 -nodes -days 825 -subj /CN=vault \
+        -addext 'subjectAltName=DNS:vault,IP:127.0.0.1' \
+        -keyout "$tls_temp/key.pem" -out "$tls_temp/cert.pem" >/dev/null 2>&1)
+    chmod 644 "$tls_temp/cert.pem"
+    mv -T -- "$tls_temp" "$NEXUS_VAULT_TLS_DIR"
+    trap - EXIT
+fi
+
 if [[ $action == restart ]]; then
     "${compose[@]}" stop app db
 fi
-"${compose[@]}" up --build -d --wait
+"${compose[@]}" up --build -d --wait db migrate app
+if ! "${compose[@]}" up -d vault; then
+    printf 'Credential vault could not start. Other features remain available.\n' >&2
+fi
 "${compose[@]}" run --rm --no-deps migrate python -m app.admin ensure
 address=$("${compose[@]}" port app 8000)
 printf '\nOpen http://%s\n' "$address"
+if ! "${compose[@]}" exec -T vault bao status >/dev/null 2>&1; then
+    printf 'Credential vault is sealed, uninitialized, or unavailable. Run ./nexus vault-status.\n'
+fi

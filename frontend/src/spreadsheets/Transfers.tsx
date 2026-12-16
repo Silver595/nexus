@@ -6,9 +6,9 @@ import type { Page } from "../assets/api";
 import { ImportFlow } from "./ImportFlow";
 import { Pager } from "./Pager";
 import { useDownload, useTask } from "./api";
-import type { Job } from "./api";
+import type { ImportTarget, Job } from "./api";
 
-export function Transfers() {
+export function Transfers({ target = "assets" }: { target?: ImportTarget }) {
   const [offset, setOffset] = useState(0);
   const request = useInventory();
   const navigate = useNavigate();
@@ -17,22 +17,25 @@ export function Transfers() {
   const download = useDownload();
   const limit = 25;
   const history = useQuery({
-    queryKey: ["inventory", "imports", offset],
+    queryKey: ["inventory", "imports", target, offset],
     retry: false,
     queryFn: ({ signal }) =>
-      request<Page<Job>>(`/imports?limit=${limit}&offset=${offset}`, {
-        signal,
-      }),
+      request<Page<Job>>(
+        `/imports?limit=${limit}&offset=${offset}&target=${target}`,
+        {
+          signal,
+        },
+      ),
   });
 
   return (
     <>
-      <Link className="back-link" to="/assets">
-        Back to assets
+      <Link className="back-link" to={`/${target}`}>
+        Back to {target}
       </Link>
-      <h1>Import assets</h1>
+      <h1>Import {target}</h1>
       <p>
-        Upload an XLSX workbook or UTF-8 CSV to register assets or review
+        Upload an XLSX workbook or UTF-8 CSV to register {target} or review
         changes to existing records.
       </p>
       <div className="form-actions">
@@ -44,7 +47,7 @@ export function Transfers() {
             disabled={!!download.pending}
             onClick={() =>
               void download.download(
-                `/assets/import-template?format=${format}`,
+                `/${target}/import-template?format=${format}`,
                 `nexus-import-template.${format}`,
               )
             }
@@ -63,14 +66,14 @@ export function Transfers() {
           if (!(file instanceof File) || !file.name) return;
           void task.run("Uploading and checking the file…", async () => {
             const job = await request<Job>(
-              `/imports?filename=${encodeURIComponent(file.name)}`,
+              `/imports?filename=${encodeURIComponent(file.name)}&target=${target}`,
               { method: "POST", upload: file },
             );
             queries.setQueryData(["inventory", "imports", job.id], job);
             void queries.invalidateQueries({
               queryKey: ["inventory", "imports"],
             });
-            void navigate(`/assets/imports/${job.id}`);
+            void navigate(`/${target}/imports/${job.id}`);
           });
         }}
       >
@@ -120,7 +123,7 @@ export function Transfers() {
                   {history.data.items.map((job) => (
                     <tr key={job.id}>
                       <td>
-                        <Link to={`/assets/imports/${job.id}`}>
+                        <Link to={`/${target}/imports/${job.id}`}>
                           {job.filename}
                         </Link>
                       </td>
@@ -157,7 +160,7 @@ export function Transfers() {
   );
 }
 
-export function TransferJob() {
+export function TransferJob({ target = "assets" }: { target?: ImportTarget }) {
   const { id } = useParams();
   const request = useInventory();
   const job = useQuery({
@@ -167,7 +170,7 @@ export function TransferJob() {
   });
   return (
     <>
-      <Link className="back-link" to="/assets/imports">
+      <Link className="back-link" to={`/${target}/imports`}>
         Back to import history
       </Link>
       {job.isPending && <p role="status">Loading import…</p>}
@@ -177,7 +180,10 @@ export function TransferJob() {
           <button onClick={() => void job.refetch()}>Retry</button>
         </p>
       )}
-      {job.data && (
+      {job.data && (job.data.target ?? "assets") !== target && (
+        <p role="alert">This file belongs to a different import workspace.</p>
+      )}
+      {job.data && (job.data.target ?? "assets") === target && (
         <ImportFlow
           key={job.data.id}
           job={job.data}

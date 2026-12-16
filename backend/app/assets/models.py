@@ -21,7 +21,16 @@ Profile = Literal["general", "computer", "mobile", "monitor", "network"]
 Status = Literal["available", "in_use", "maintenance", "retired", "missing", "disposed"]
 Condition = Literal["new", "good", "fair", "damaged", "non_functional", "unknown"]
 IdentifierType = Literal["serial", "imei", "service_tag", "barcode"]
-Action = Literal["created", "updated", "identifiers_changed", "archived", "restored"]
+Action = Literal[
+    "created",
+    "updated",
+    "identifiers_changed",
+    "archived",
+    "restored",
+    "assigned",
+    "returned",
+    "transferred",
+]
 
 Name = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)

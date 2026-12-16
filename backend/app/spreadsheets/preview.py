@@ -30,7 +30,7 @@ def row_has_content(cells):
     )
 
 
-def scan(file, filename):
+def scan(file, filename, aliases=ALIASES):
     with spreadsheet(file, filename, verify=True) as sheets:
         result = []
         for name, sheet in sheets.items():
@@ -41,7 +41,7 @@ def scan(file, filename):
                         (
                             number,
                             sum(
-                                token(str(cell.value or "")) in ALIASES
+                                token(str(cell.value or "")) in aliases
                                 for cell in cells
                             ),
                         )
@@ -53,7 +53,7 @@ def scan(file, filename):
         return result
 
 
-def inspect(source, filename, worksheet, header):
+def inspect(source, filename, worksheet, header, aliases=ALIASES):
     with spreadsheet(BytesIO(source), filename) as sheets:
         if worksheet not in sheets:
             raise SpreadsheetError("Choose a worksheet from this upload.")
@@ -74,7 +74,7 @@ def inspect(source, filename, worksheet, header):
     ]
     labels.extend([""] * (width - len(labels)))
     counts = Counter(label.casefold() for label in labels if label)
-    suggestions = Counter(ALIASES.get(token(label)) for label in labels)
+    suggestions = Counter(aliases.get(token(label)) for label in labels)
     return Sheet(
         columns=[
             SheetColumn(
@@ -86,7 +86,7 @@ def inspect(source, filename, worksheet, header):
                 duplicate=counts[label.casefold()] > 1,
             )
             for index, label in enumerate(labels, 1)
-            for field in [ALIASES.get(token(label))]
+            for field in [aliases.get(token(label))]
         ],
         sample=[
             [
@@ -519,6 +519,16 @@ def validate_rows(
             )
         }
     )
+    allocated = set()
+    if by_id:
+        allocated.update(
+            connection.execute(
+                text("""
+            SELECT asset_id FROM allocations WHERE returned_at IS NULL AND asset_id = ANY(:ids)
+        """),
+                {"ids": list(by_id)},
+            ).scalars()
+        )
     previous_ids = assets_identifiers(connection, by_id.keys())
     normalize(
         connection,
@@ -575,6 +585,15 @@ def validate_rows(
                     asset_code=code or previous["asset_code"],
                     field="asset_code",
                     reason="The matched asset is archived. Restore it separately or skip this row.",
+                )
+                continue
+            if asset_id in allocated and values.get("status", "in_use") != "in_use":
+                results[number] = ImportRow(
+                    source_row=number,
+                    category="conflict",
+                    asset_code=code or previous["asset_code"],
+                    field="status",
+                    reason="Return or transfer this asset before changing its allocation status.",
                 )
                 continue
             before = {k: previous[k] for k in EDITABLE} if previous else {}

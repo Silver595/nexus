@@ -21,6 +21,9 @@ from app.assets.api import router as asset_router
 from app.auth.api import PREFIX, AuthBoundary, is_inventory_path, router
 from app.auth.passwords import dummy_hash
 from app.config import Settings, load_settings
+from app.credentials.api import router as credential_router
+from app.credentials.vault import Vault
+from app.people.api import router as people_router
 from app.spreadsheets.api import router as spreadsheet_router
 from app.spreadsheets.store import expire
 
@@ -45,6 +48,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         hide_parameters=True,
     )
 
+    vault = Vault(settings)
+
     def clean_expired_imports():
         try:
             with db.begin() as connection:
@@ -68,6 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 finally:
                     tasks.cancel_scope.cancel()
         finally:
+            vault.close()
             db.dispose()
 
     app = FastAPI(
@@ -78,11 +84,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
     )
     app.state.db = db
+    app.state.vault = vault
     app.state.settings = settings
     app.add_middleware(AuthBoundary, origin=settings.origin)
     app.include_router(router)
     app.include_router(spreadsheet_router)
+    app.include_router(credential_router)
     app.include_router(asset_router)
+    app.include_router(people_router)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(
@@ -150,7 +159,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         @app.get("/assets", include_in_schema=False)
         @app.get("/assets/{asset_path:path}", include_in_schema=False)
         @app.get("/categories", include_in_schema=False)
+        @app.get("/credentials", include_in_schema=False)
+        @app.get("/credentials/{credential_path:path}", include_in_schema=False)
+        @app.get("/people", include_in_schema=False)
+        @app.get("/people/{person_path:path}", include_in_schema=False)
         def frontend() -> FileResponse:
-            return FileResponse(index, headers={"Cache-Control": "no-cache"})
+            return FileResponse(
+                index,
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Content-Security-Policy": "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+                    "Referrer-Policy": "no-referrer",
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
 
     return app

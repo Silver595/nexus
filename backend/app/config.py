@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
@@ -15,6 +16,10 @@ class Settings(BaseModel):
     db_password: SecretStr
     origin: str = "http://127.0.0.1:5173"
     frontend_dist: Path | None = None
+    vault_url: str | None = None
+    vault_ca: Path | None = None
+    vault_identity: Path | None = None
+    vault_mode: Literal["disabled", "synthetic", "production"] = "disabled"
     import_upload_mib: int = Field(default=12, ge=1, le=25)
 
     @field_validator("db_password")

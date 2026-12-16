@@ -16,6 +16,16 @@ ORIGIN = "http://127.0.0.1:5173"
 ACCOUNT = {"username": "inventory-test", "password": "synthetic inventory password"}
 PREFIX = "/api/v1"
 TABLES = (
+    "allocation_batches",
+    "allocations",
+    "people",
+    "locations",
+    "designations",
+    "departments",
+    "credential_activity",
+    "credential_operations",
+    "credential_assets",
+    "credentials",
     "asset_import_rows",
     "asset_imports",
     "asset_activity",
