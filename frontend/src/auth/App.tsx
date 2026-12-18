@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Navigate, Outlet, Route, Routes } from "react-router";
 import { Categories } from "../assets/Categories";
 import { AssetDetail } from "../assets/Detail";
@@ -11,10 +11,51 @@ import { AllocationReports } from "../people/Allocations";
 import { Directory } from "../people/Directory";
 import { PersonDetail, PersonEditor } from "../people/People";
 import { References } from "../people/References";
-import { AssetExport, TransferJob, Transfers } from "../spreadsheets/Transfers";
 import { AuthError, getSession, sessionKey, signOut } from "./api";
 import type { Session } from "./api";
 import { ChangePassword, SignIn } from "./Forms";
+
+const Transfers = lazy(() =>
+  import("../spreadsheets/Transfers").then(({ Transfers }) => ({
+    default: Transfers,
+  })),
+);
+const TransferJob = lazy(() =>
+  import("../spreadsheets/Transfers").then(({ TransferJob }) => ({
+    default: TransferJob,
+  })),
+);
+const AssetExport = lazy(() =>
+  import("../spreadsheets/Transfers").then(({ AssetExport }) => ({
+    default: AssetExport,
+  })),
+);
+const Licenses = lazy(() =>
+  import("../licenses/List").then(({ Licenses }) => ({ default: Licenses })),
+);
+const Catalog = lazy(() =>
+  import("../licenses/Catalog").then(({ Catalog }) => ({ default: Catalog })),
+);
+const ProductEditor = lazy(() =>
+  import("../licenses/Catalog").then(({ ProductEditor }) => ({
+    default: ProductEditor,
+  })),
+);
+const EntitlementPage = lazy(() =>
+  import("../licenses/Detail").then(({ EntitlementPage }) => ({
+    default: EntitlementPage,
+  })),
+);
+const ModelsCatalog = lazy(() =>
+  import("../assets/Models").then(({ ModelsCatalog }) => ({
+    default: ModelsCatalog,
+  })),
+);
+const ProcurementPage = lazy(() =>
+  import("../assets/Procurement").then(({ ProcurementPage }) => ({
+    default: ProcurementPage,
+  })),
+);
 
 export function App() {
   const queries = useQueryClient();
@@ -103,6 +144,7 @@ export function App() {
         <Route path="/assets/imports" element={<Transfers />} />
         <Route path="/assets/imports/:id" element={<TransferJob />} />
         <Route path="/assets/export" element={<AssetExport />} />
+        <Route path="/assets/procurement" element={<ProcurementPage />} />
         <Route path="/assets/:id" element={<AssetDetail />} />
         <Route path="/assets/:id/edit" element={<AssetEditor />} />
         <Route path="/credentials" element={<CredentialsList />} />
@@ -119,7 +161,22 @@ export function App() {
         />
         <Route path="/people/:id" element={<PersonDetail />} />
         <Route path="/people/:id/edit" element={<PersonEditor />} />
+        <Route path="/licenses" element={<Licenses />} />
+        <Route path="/licenses/new" element={<EntitlementPage />} />
+        <Route path="/licenses/catalog" element={<Catalog />} />
+        <Route path="/licenses/catalog/new" element={<ProductEditor />} />
+        <Route path="/licenses/catalog/:id" element={<ProductEditor />} />
+        <Route
+          path="/licenses/imports"
+          element={<Transfers target="licenses" />}
+        />
+        <Route
+          path="/licenses/imports/:id"
+          element={<TransferJob target="licenses" />}
+        />
+        <Route path="/licenses/:id" element={<EntitlementPage />} />
         <Route path="/categories" element={<Categories />} />
+        <Route path="/categories/models" element={<ModelsCatalog />} />
         <Route
           path="/account/password"
           element={
@@ -178,6 +235,7 @@ function Workspace({
             <NavLink to="/categories">Categories</NavLink>
             <NavLink to="/people">People</NavLink>
             <NavLink to="/credentials">Credentials</NavLink>
+            <NavLink to="/licenses">Licenses</NavLink>
           </nav>
           <nav className="workspace-nav account-nav" aria-label="Account">
             <NavLink to="/account/password">Change password</NavLink>
@@ -194,7 +252,9 @@ function Workspace({
       </header>
       <main className="inventory" id="workspace" tabIndex={-1}>
         {error && <p role="alert">{error}</p>}
-        <Outlet context={{ session, onEnd }} />
+        <Suspense fallback={<p role="status">Loading…</p>}>
+          <Outlet context={{ session, onEnd }} />
+        </Suspense>
       </main>
     </>
   );

@@ -221,6 +221,7 @@ class Allocation(Version):
     asset_code: str
     asset_name: str
     asset_version: int
+    asset_condition: Condition | None = None
     person_id: UUID
     person_code: str
     person_name: str

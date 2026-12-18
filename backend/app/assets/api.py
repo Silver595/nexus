@@ -9,7 +9,7 @@ from sqlalchemy import Connection, RowMapping
 from sqlalchemy.exc import IntegrityError
 from starlette.responses import JSONResponse
 
-from app.assets import store
+from app.assets import definitions, stock, store
 from app.assets.models import (
     Activity,
     Asset,
@@ -59,6 +59,42 @@ router = APIRouter(
 )
 
 CONFLICTS = {
+    "software_product_identity": (
+        "duplicate_product",
+        "This software product is already in the catalog.",
+    ),
+    "license_reference_identity": (
+        "duplicate_license",
+        "This entitlement reference is already in use.",
+    ),
+    "license_capacity": (
+        "license_capacity",
+        "Purchased capacity must cover all active assignments.",
+    ),
+    "license_active_person": (
+        "license_already_assigned",
+        "This person already has an active assignment.",
+    ),
+    "license_active_asset": (
+        "license_already_assigned",
+        "This device already has an active assignment.",
+    ),
+    "asset_import_preset_name": (
+        "preset_name",
+        "A mapping preset already uses this name.",
+    ),
+    "asset_category_field_key": (
+        "duplicate_field",
+        "This category already uses this field key.",
+    ),
+    "asset_stock_location_key": (
+        "duplicate_stock",
+        "This stock item already has a record at that location.",
+    ),
+    "individual_asset_required": (
+        "individual_asset_required",
+        "This operation requires an individual asset.",
+    ),
     "people_code_key": ("duplicate_person_code", "A person already uses this code."),
     "departments_name_key": (
         "duplicate_department",
@@ -84,6 +120,18 @@ CONFLICTS = {
     "asset_category_name_key": (
         "duplicate_category",
         "A category already uses this name.",
+    ),
+    "asset_model_identity": (
+        "duplicate_model",
+        "A model with this category, manufacturer and name already exists.",
+    ),
+    "vendor_name_key": (
+        "duplicate_vendor",
+        "A vendor already uses this name.",
+    ),
+    "procurement_vendor_invoice_key": (
+        "duplicate_procurement",
+        "This vendor already has a procurement record with that invoice reference.",
     ),
     "asset_code_key": (
         "duplicate_asset_code",
@@ -160,8 +208,13 @@ def read(request: Request) -> Iterator[Connection]:
 
 
 @contextmanager
-def write(request: Request) -> Iterator[tuple[Connection, RowMapping]]:
-    with request.app.state.db.begin() as connection:
+def write(
+    request: Request, *, snapshot: bool = False
+) -> Iterator[tuple[Connection, RowMapping]]:
+    database = request.app.state.db
+    if snapshot:
+        database = database.execution_options(isolation_level="REPEATABLE READ")
+    with database.begin() as connection:
         session = require_session(connection, request, csrf=True)
         if request.headers.getlist("origin") != [request.app.state.settings.origin]:
             raise HTTPException(403, "Invalid request origin.")
@@ -192,6 +245,46 @@ def get_category(request: Request, id: UUID) -> Category:
 def update_category(request: Request, id: UUID, payload: CategoryPatch) -> Category:
     with write(request) as (connection, _):
         return store.edit_category(connection, id, payload)
+
+
+@router.post("/categories/{id}/fields", status_code=201)
+def add_field(request: Request, id: UUID, payload: definitions.NewField) -> Category:
+    with write(request) as (connection, _):
+        definitions.save_definition(connection, id, payload)
+        return store.category(connection, id)
+
+
+@router.patch("/categories/{id}/fields/{field_id}")
+def update_field(
+    request: Request, id: UUID, field_id: UUID, payload: definitions.FieldEditor
+) -> Category:
+    with write(request) as (connection, _):
+        definitions.save_definition(connection, id, payload, field_id)
+        return store.category(connection, id)
+
+
+@router.get("/assets/{id}/movements")
+def stock_history(
+    request: Request, id: UUID, query: Annotated[PageQuery, Query()]
+) -> Page[stock.Movement]:
+    with read(request) as connection:
+        return stock.history(connection, id, query)
+
+
+@router.post("/assets/{id}/movements", status_code=201)
+def move_stock(
+    request: Request, id: UUID, payload: stock.MovementRequest
+) -> stock.Movement:
+    with write(request) as (connection, session):
+        return stock.record(connection, id, payload, session["user_id"])
+
+
+@router.get("/assets/{id}/stock-destinations")
+def stock_destinations(
+    request: Request, id: UUID, q: Annotated[str, Query(max_length=128)] = ""
+) -> list[stock.Destination]:
+    with read(request) as connection:
+        return stock.destinations(connection, id, q.strip())
 
 
 @router.get("/assets")

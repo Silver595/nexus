@@ -25,6 +25,26 @@ The launcher uses Docker Compose. If the default Docker daemon is unavailable, i
 
 After signing in, open **Categories** to create the first category and choose its specification profile. Return to **Assets** to register equipment. Search by name, code, model, manufacturer, or an identifier. Open an asset to edit it, check its activity, or archive it. Use the **Archive** filter to find and restore archived assets.
 
+## Synthetic development on Windows
+
+From the checkout, run the launcher in an interactive PowerShell terminal. Docker Desktop must be installed with the Linux engine selected. The launcher starts Docker Desktop if needed. Git for Windows supplies OpenSSL for first-run certificate creation.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\nexus-dev.ps1
+```
+
+Open `http://127.0.0.1:8081`. The command starts the existing isolated `nexus-dev-win` project, runs migrations, and checks the app and vault. It prompts for administrator and vault setup on first use. Save the vault's recovery shares and operator token in protected custody when displayed. After a vault restart, the same command prompts for the existing unseal shares. Ordinary restarts reuse the administrator and named volumes.
+
+Use `-CheckConfig` to inspect mounts and the port. Use `-Port` if another application binds 8081, and `-Project` to select another isolated development project. Automation can use `-SkipAdmin` to start the containers without the interactive administrator and vault steps.
+
+## Flexible categories and stock
+
+Choose individual or quantity tracking when creating a category. Use **Edit** on a category to configure optional or required fields, their display order and validation limits. A retired field stays visible on records that already hold its value. Existing specification profiles and individually tracked custody continue to work.
+
+For stock, create a location in **People → Reference data**, then create a stock record with an item key and that location. Create one record per category, item key and location. A new record starts at zero. Use **Record movement** on the detail page to post additions, withdrawals, signed adjustments or transfers. Transfers require the same category, item key and condition at a different location. Record corrections as new adjustments. Empty the balance before archiving a stock record.
+
+The V0.6 workbook workflow maps typed category fields, locations, custody and stock without rebuilding the source into a NEXUS template. See the [synthetic workbook walkthrough](docs/WORKBOOK_IMPORT.md) for the controls, reconciliation steps and export limits.
+
 ## Prerequisites
 
 Use Node.js 26 LTS with npm, CPython 3.14 with uv, and Docker with Compose. Local integration tests require PostgreSQL 18. The browser startup test uses Playwright Chromium.
@@ -148,15 +168,15 @@ Restore to an isolated instance before starting the application. Active sessions
 
 ## Import and export spreadsheets
 
-From **Assets**, choose **Import** to download an XLSX or CSV template or open a previous import. Choose one worksheet and the row containing its column labels. Review the proposed mappings, then validate the preview. Correct category names through the category mapping controls, select an existing asset by code when needed, or skip individual rows. Review before-and-after changes and explicitly approve updates before applying. To process another worksheet, upload the workbook again and select that worksheet.
+From **Assets**, choose **Import** to upload XLSX or CSV, download a legacy template or open a previous import. Select the worksheets that contain operational inventory, read their headers and review every mapping. Validate the selected worksheets together. Correct category aliases, choose an existing asset code when needed, or skip individual rows. Review before-and-after changes and explicitly approve updates before applying.
 
-Asset codes and identifier scopes match the inventory rules. Format identifier cells as text, especially serial numbers with leading zeros and IMEIs. NEXUS accepts Excel integer identifiers only when an explicit zero-padding format preserves the displayed digits and the number fits Excel's precision. Enter dates as XLSX date cells or `YYYY-MM-DD` text. Mapped formula cells and spreadsheet errors must be replaced with literal values. The parser ignores formula caches.
+Asset codes and identifier scopes match the inventory rules. Format codes and identifiers as text, especially serial numbers with leading zeros and IMEIs. NEXUS accepts Excel integer identifiers only when an explicit zero-padding format preserves the displayed digits and the number fits Excel's precision. Enter dates as XLSX date cells or `YYYY-MM-DD` text. Formula expressions are never evaluated. On an XLSX worksheet, you can explicitly opt in to saved formula values. Formulas without a usable saved result and spreadsheet errors are rejected.
 
 On an existing asset, blank mapped cells preserve saved values. Import adds identifiers to the existing collection. Use a `Clear fields` column with comma-separated field keys for intentional clearing. Examples include `manufacturer`, `description`, and `spec.ram_gb`. Use `identifiers` to replace the entire identifier collection with the values in that row, or remove it when the row contains no identifiers. Category specification columns use `Spec: <label>` in the template. Supported field keys and profile rules are in the [API contract](docs/ARCHITECTURE.md#spreadsheet-transfers).
 
 **Strict import** applies the batch only after unresolved rows are corrected or explicitly skipped. **Import valid rows** can apply the eligible rows and report the others. If the browser disconnects while applying, reopen the import history to check the saved result. Both modes record changes in Asset Activity. Error reports use the original worksheet and row numbers.
 
-From **Assets → Export**, choose all active assets, the current filters, selected records, or archived assets. XLSX preserves identifiers as text and includes date and currency formatting. CSV writes Unicode text as UTF-8 with a BOM and prefixes spreadsheet-sensitive text with a single apostrophe. Enable **Restore escaped text in a CSV exported from NEXUS** when re-importing a NEXUS CSV. Spreadsheet editors may reinterpret identifier text if a CSV is opened directly. Use XLSX when editing identifiers in Excel.
+From **Assets → Export**, choose all active assets, current filters, selected records, or archived assets. Choose an inventory report, an import-compatible workbook or the legacy template layout. XLSX preserves identifiers as text and includes date and currency formatting. CSV writes Unicode text with a BOM and apostrophe-escapes spreadsheet-sensitive text. Enable **Restore escaped text in a CSV exported from NEXUS** when re-importing that CSV. Use XLSX when editing identifiers in Excel.
 
 The default upload limit is 12 MiB. Set `NEXUS_IMPORT_UPLOAD_MIB` to 1–25 in the private `.env` to change it. The worksheet limits are 10,000 imported rows, 48 columns, 12 worksheets, 500,000 workbook cells, and 64 MiB expanded. Open upload drafts expire after 24 hours.
 
@@ -211,3 +231,13 @@ Restore the paired dump and snapshot to an isolated Compose project. The [Raft r
 Open **People** to manage the directory and **Reference data** to maintain departments, designations, and location hierarchies. Add assignments from a person or an asset. Asset details show the holder and dates and let you return or transfer the asset. Return damaged assets to maintenance. From a person, use **Bulk assign** or **Bulk return** to review up to 50 assets before choosing strict or valid-only execution.
 
 Use **Import people** for XLSX and UTF-8 CSV templates, worksheet and header selection, review, results and error reports. Keep person codes formatted as text and identify existing people by code. Use active reference names and full location paths such as `Office / Floor / Room`. Blank cells preserve existing values on an update. The directory exports its filtered results, and **Allocation reports** downloads current, historical, returned, department, expected or overdue records as XLSX or CSV. Use a person's report link to export their handover and returns.
+
+## Software licenses
+
+Open **Licenses → Software catalog** to add a publisher and product, with an optional edition or plan and product version. Add an entitlement with an internal reference, license type, allocation model and purchased capacity. Leave purchased quantity blank for an unmetered entitlement. Enter costs as exact decimals with a three-letter currency code.
+
+Assign a user-based entitlement to an active person or a device-based entitlement to an active individual asset. Use **Reassign** to transfer an assignment in one operation and **Revoke** to release capacity. Use **Record renewal** to save new terms and retain the previous terms. The expiry and renewal filters use a 30-day window. Revoke active assignments before archiving an entitlement. Archive a product after its active entitlements have been archived.
+
+To link a key, first create a **Software license** credential under **Credentials**. Select that credential when editing the entitlement. Use the linked credential's password-confirmed reveal and copy controls for the key.
+
+**Import** reviews one current worksheet or CSV at a time. Download a template, create the referenced catalog products, and map the entitlement reference, publisher, product name, edition, and product version. Use a consistent internal reference across renewals. Blank mapped cells preserve saved values. Resolve duplicate references during preview and approve updates before applying. Remove historical worksheets and all keys and activation secrets from the file before uploading. Use the XLSX or CSV export buttons to download the current filter results as metadata. When re-importing a NEXUS CSV export, enable the option to restore escaped text.

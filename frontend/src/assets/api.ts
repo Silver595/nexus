@@ -19,6 +19,14 @@ export const conditions = [
   "non_functional",
   "unknown",
 ] as const;
+export const taxBases = ["excl_gst", "incl_gst", "exempt", "unknown"] as const;
+export type TaxBasis = (typeof taxBases)[number];
+export const taxBasisLabels: Record<TaxBasis, string> = {
+  excl_gst: "Excl. GST",
+  incl_gst: "Incl. GST",
+  exempt: "Exempt",
+  unknown: "Unknown",
+};
 export const profiles = [
   "general",
   "computer",
@@ -26,6 +34,20 @@ export const profiles = [
   "monitor",
   "network",
 ] as const;
+const deviceSpecs = ["ram_gb", "storage_gb", "operating_system"] as const;
+export const profileFields: Record<(typeof profiles)[number], string[]> = {
+  general: [],
+  computer: ["processor", ...deviceSpecs, "storage_type"],
+  mobile: [...deviceSpecs, "color"],
+  monitor: ["screen_size_inches", "resolution"],
+  network: ["port_count", "management_ip", "firmware_version"],
+};
+export const profileNumeric: Record<string, number> = {
+  ram_gb: 65536,
+  storage_gb: 1048576,
+  screen_size_inches: 300,
+  port_count: 1024,
+};
 export const kinds = {
   serial: "Serial number",
   imei: "IMEI",
@@ -42,7 +64,75 @@ export type Category = {
   id: string;
   name: string;
   description: string | null;
+  parent_id: string | null;
+  parent_name: string | null;
+  path: string;
   attribute_profile: (typeof profiles)[number];
+  tracking_mode: "individual" | "quantity";
+  definition_revision: number;
+  fields: CategoryField[];
+};
+export type AssetModel = {
+  id: string;
+  category_id: string;
+  category_name: string;
+  category_path: string;
+  attribute_profile: Category["attribute_profile"];
+  tracking_mode: Category["tracking_mode"];
+  manufacturer: string | null;
+  name: string;
+  suggested_name: string | null;
+  default_attributes: Record<string, string | number>;
+  default_field_values: Record<string, string | number | boolean>;
+  notes: string | null;
+  version: number;
+  archived_at: string | null;
+};
+export type Vendor = {
+  id: string;
+  name: string;
+  contact_name: string | null;
+  email: string | null;
+  phone: string | null;
+  notes: string | null;
+  version: number;
+  archived_at: string | null;
+};
+export type Procurement = {
+  id: string;
+  vendor_id: string;
+  vendor_name: string;
+  invoice_reference: string;
+  purchase_date: string | null;
+  currency: string | null;
+  tax_basis: TaxBasis | null;
+  notes: string | null;
+  version: number;
+  archived_at: string | null;
+};
+export const fieldKinds = {
+  text: "Text",
+  integer: "Integer",
+  decimal: "Decimal",
+  boolean: "Yes or no",
+  date: "Date",
+  enum: "Single choice",
+} as const;
+export type FieldKind = keyof typeof fieldKinds;
+export type CategoryField = {
+  id: string;
+  key: string;
+  label: string;
+  kind: FieldKind;
+  display_order: number;
+  required: boolean;
+  rules: {
+    max_length: number | null;
+    minimum: string | null;
+    maximum: string | null;
+    options: string[];
+  };
+  retired_at: string | null;
 };
 export type Identifier = {
   identifier_type: keyof typeof kinds;
@@ -54,14 +144,33 @@ export type AssetSummary = {
   asset_code: string;
   name: string;
   category_id: string;
+  category_name: string | null;
+  category_path: string | null;
   manufacturer: string | null;
   model: string | null;
+  model_id: string | null;
+  model_catalog_name: string | null;
+  procurement_id: string | null;
+  vendor_id: string | null;
+  vendor_name: string | null;
+  invoice_reference: string | null;
+  ownership: string | null;
+  tax_basis: TaxBasis | null;
   status: string;
   condition: string;
   created_at: string;
   updated_at: string;
   archived_at: string | null;
   version: number;
+  tracking_mode: Category["tracking_mode"];
+  stock_quantity: number | null;
+  location_name: string | null;
+  holder_id: string | null;
+  holder_code: string | null;
+  holder_name: string | null;
+  holder_assigned_at: string | null;
+  allocation_id: string | null;
+  allocation_version: number | null;
 };
 export type AssetListItem = AssetSummary & { serial_number: string | null };
 export type Asset = AssetSummary & {
@@ -72,6 +181,12 @@ export type Asset = AssetSummary & {
   description: string | null;
   custom_attributes: Record<string, string | number>;
   identifiers: Identifier[];
+  field_values: Record<string, string | number | boolean>;
+  stock_key: string | null;
+  stock_location_id: string | null;
+  stock_location_name: string | null;
+  inventory_location_id: string | null;
+  inventory_location_name: string | null;
 };
 export type Activity = {
   id: number;
@@ -170,7 +285,9 @@ export function useCategories(enabled = true) {
   });
 }
 
-export function useInventorySave<T>(key: "assets" | "categories") {
+export function useInventorySave<T>(
+  key: "assets" | "categories" | "asset-models" | "vendors" | "procurements",
+) {
   const request = useInventory();
   const client = useQueryClient();
   const busy = useRef(false);

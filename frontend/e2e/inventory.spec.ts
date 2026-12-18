@@ -69,7 +69,7 @@ test("manages inventory and retains records across refresh and restart", async (
     .getByRole("combobox", { name: "Category", exact: true })
     .selectOption({ label: category });
   await page.getByLabel("Manufacturer").fill("Field Systems");
-  await page.getByLabel("Model").fill("FS-14");
+  await page.getByLabel("Model", { exact: true }).fill("FS-14");
   await page
     .getByRole("combobox", { name: "Condition", exact: true })
     .selectOption("good");
@@ -130,7 +130,7 @@ test("manages inventory and retains records across refresh and restart", async (
   const filtered = page.url();
   await page.getByRole("link", { name: code }).click();
   await page.getByRole("link", { name: "Edit asset" }).click();
-  await page.getByLabel("Model").fill("FS-14 Rev B");
+  await page.getByLabel("Model", { exact: true }).fill("FS-14 Rev B");
   const barcode = page.getByRole("textbox", {
     name: "Identifier 1 value",
     exact: true,
@@ -172,11 +172,13 @@ test("manages inventory and retains records across refresh and restart", async (
     await expect(activity.getByText(event, { exact: true })).toBeVisible();
   }
   if (process.env.NEXUS_E2E_RESTART) {
+    const detail = page.url();
+    await page.goto("about:blank");
     execFileSync(process.env.NEXUS_E2E_RESTART, {
       timeout: 60_000,
       stdio: "ignore",
     });
-    await page.reload();
+    await page.goto(detail);
     await expect(page.getByText("FS-14 Rev B")).toBeVisible();
     await expect(activity.getByText("Restored", { exact: true })).toBeVisible();
   }

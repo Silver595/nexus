@@ -31,6 +31,8 @@ The runtime role can write import records and remove staged rows. Only the authe
 
 Exports and reports are private downloads. XLSX writes user-controlled text as explicit text cells. CSV apostrophe-escapes formula prefixes, leading control characters used as spreadsheet separators, and literal leading apostrophes. The explicit NEXUS CSV option reverses this escaping for a round trip. Numeric cells stay numeric in XLSX. Treat external spreadsheet software's CSV conversion settings as a separate boundary.
 
+V0.6 applies the same aggregate limits to selected worksheets. Operators must explicitly exclude credential columns. Sheet samples redact recognizable sensitive values and error reports omit source cell contents. The XLSX cache option reads saved cell values as inert data and rejects missing caches, cell errors and invalid conversions. Completed jobs release source bytes and row comparisons. Mapping presets retain the aliases their owner explicitly saves, so handle presets containing employee references as personal information.
+
 ## Credentials
 
 The production Compose vault uses OpenBao 2.7.3 Raft with the barrier encryption provided by OpenBao. It has a private network, verified TLS, explicit unseal custody, and declarative HMAC-redacted file auditing. A dedicated, separately mounted machine identity file bootstraps the restricted AppRole. Service tokens last five minutes, renew on use, and have a 30-minute maximum before reauthentication. The policy permits versioned reads, CAS writes and reference listing on the application mount, plus self-renewal. The runtime never receives the operator token. Ordinary application requests cannot destroy or delete vault versions. KV retains the latest 20 versions. Application archival leaves secret storage untouched.
@@ -44,3 +46,13 @@ Local HTTP mode is for synthetic values. Real secrets require HTTPS at the user-
 People have no login accounts, session privileges or credential access. Directory lists omit contact information and notes. Authenticated detail and people exports contain the approved contact fields, so handle exports as personal data. Allocation reports use explicit asset and custody fields, including inventory identifiers. They do not join to any credential table. CSV uses the existing spreadsheet escaping rules and XLSX stores user text as literal cells. Draft uploads retain the existing limits, parser protections and 24-hour expiry. Successful import execution clears the original file and proposed changes. The retained row results include person codes for traceability.
 
 Every write uses the existing session, CSRF and origin checks. The runtime database role can close an allocation through restricted columns and cannot delete allocation history. Asset activity events contain the affected field names and asset version. Assignment and return notes stay with the allocation record. All backups containing the directory or custody history need the same private access and encryption as the main database backup.
+
+## Flexible assets
+
+Category definitions use typed, bounded data rules. Definitions and stock endpoints reuse the administrator session, origin and CSRF checks. PostgreSQL grants category field updates only on the editable definition columns and grants the runtime role select and insert on the stock ledger. Asset activity records the balance field name and asset version. Movement reasons are operational metadata. Store passwords, keys and similar secrets in the vault.
+
+## Software licenses
+
+License metadata uses the existing administrator boundary, including origin and CSRF checks for writes. Entitlements keep an optional UUID reference to a Software license credential. Keys and activation secrets use the existing OpenBao storage, password confirmation, audited access and replacement flow. License metadata, assignments, and renewals can be used when OpenBao is unavailable. License audit events and exports omit secret values and exports omit credential references.
+
+License imports accept a metadata field allowlist and reject recognizable secret fields and common key formats before retaining a draft. Arbitrary text can be indistinguishable from a mislabeled secret, so upload a dedicated current metadata-only file. The database role can append audit records and update a revocation only once through the allocation trigger. It cannot directly change the allocated count or write an entitlement reference after creation.

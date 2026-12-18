@@ -38,10 +38,14 @@ UPLOAD_PATH = "/api/v1/imports"
 INVENTORY_PATHS = (
     "/api/v1/assets",
     "/api/v1/categories",
+    "/api/v1/asset-models",
+    "/api/v1/vendors",
+    "/api/v1/procurements",
     "/api/v1/activity",
     "/api/v1/credentials",
     "/api/v1/people",
     "/api/v1/allocations",
+    "/api/v1/licenses",
     UPLOAD_PATH,
 )
 router = APIRouter(prefix=PREFIX, tags=["authentication"])

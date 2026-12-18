@@ -17,9 +17,12 @@ from pydantic import (
     model_validator,
 )
 
+from app.assets.definitions import Definition, FieldValues, Revision, TrackingMode
+
 Profile = Literal["general", "computer", "mobile", "monitor", "network"]
 Status = Literal["available", "in_use", "maintenance", "retired", "missing", "disposed"]
 Condition = Literal["new", "good", "fair", "damaged", "non_functional", "unknown"]
+TaxBasis = Literal["excl_gst", "incl_gst", "exempt", "unknown"]
 IdentifierType = Literal["serial", "imei", "service_tag", "barcode"]
 Action = Literal[
     "created",
@@ -71,9 +74,10 @@ class Input(BaseModel):
         return value
 
 
-class CategoryPatch(Input):
+class CategoryMetadata(Input):
     name: Annotated[str, StringConstraints(min_length=1, max_length=80)] | None = None
     description: str | None = Field(default=None, max_length=1000)
+    parent_id: UUID | None = None
 
     @field_validator("name", mode="before")
     @classmethod
@@ -87,16 +91,27 @@ class CategoryPatch(Input):
         return self
 
 
-class CategoryCreate(CategoryPatch):
+class CategoryPatch(CategoryMetadata):
+    revision: Revision | None = None
+
+
+class CategoryCreate(CategoryMetadata):
     name: Annotated[str, StringConstraints(min_length=1, max_length=80)]
     attribute_profile: Profile | None = None
+    tracking_mode: TrackingMode = "individual"
 
 
 class Category(BaseModel):
     id: UUID
     name: str
     description: str | None
+    parent_id: UUID | None = None
+    parent_name: str | None = None
+    path: str = ""
     attribute_profile: Profile
+    tracking_mode: TrackingMode = "individual"
+    definition_revision: int = 1
+    fields: list[Definition] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -158,6 +173,17 @@ class AssetFields(Input):
         default_factory=dict, max_length=8
     )
     identifiers: list[IdentifierInput] = Field(default_factory=list, max_length=12)
+    field_values: FieldValues = Field(default_factory=dict)
+    inventory_location_id: UUID | None = None
+    model_id: UUID | None = None
+    procurement_id: UUID | None = None
+    ownership: (
+        Annotated[
+            str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
+        ]
+        | None
+    ) = None
+    tax_basis: TaxBasis | None = None
 
     @field_validator("currency")
     @classmethod
@@ -176,12 +202,28 @@ class AssetFields(Input):
         return self
 
 
+class InitialAllocation(Input):
+    person_id: UUID
+    assigned_at: date
+    expected_return_at: date | None = None
+    notes: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def valid_dates(self):
+        if self.expected_return_at and self.expected_return_at < self.assigned_at:
+            raise ValueError("Expected return cannot precede the assignment.")
+        return self
+
+
 class AssetCreate(AssetFields):
     asset_code: Code
     name: Name
     category_id: UUID
     status: Status = "available"
     condition: Condition = "unknown"
+    stock_key: Code | None = None
+    stock_location_id: UUID | None = None
+    initial_allocation: InitialAllocation | None = None
 
     @model_validator(mode="after")
     def check_asset(self):
@@ -194,6 +236,18 @@ class AssetCreate(AssetFields):
         slots = {(x.identifier_type, x.slot) for x in self.identifiers}
         if len(slots) != len(self.identifiers):
             raise ValueError("Each identifier type and slot can appear only once.")
+        if self.initial_allocation is not None:
+            if self.stock_key or self.stock_location_id:
+                raise ValueError(
+                    "Quantity records cannot have an initial employee assignment."
+                )
+            if self.status not in ("available", "in_use") or self.condition in (
+                "damaged",
+                "non_functional",
+            ):
+                raise ValueError(
+                    "Initial assignment requires an available or in-use status and usable condition."
+                )
         return self
 
 
@@ -210,14 +264,33 @@ class AssetSummary(BaseModel):
     asset_code: str
     name: str
     category_id: UUID
+    category_name: str | None = None
+    category_path: str | None = None
     manufacturer: str | None
     model: str | None
+    model_id: UUID | None = None
+    model_catalog_name: str | None = None
+    procurement_id: UUID | None = None
+    vendor_id: UUID | None = None
+    vendor_name: str | None = None
+    invoice_reference: str | None = None
+    ownership: str | None = None
+    tax_basis: TaxBasis | None = None
     status: Status
     condition: Condition
     version: int
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None
+    tracking_mode: TrackingMode = "individual"
+    stock_quantity: int | None = None
+    location_name: str | None = None
+    holder_id: UUID | None = None
+    holder_code: str | None = None
+    holder_name: str | None = None
+    holder_assigned_at: date | None = None
+    allocation_id: UUID | None = None
+    allocation_version: int | None = None
 
 
 class AssetListItem(AssetSummary):
@@ -232,6 +305,12 @@ class Asset(AssetSummary):
     description: str | None
     custom_attributes: dict[str, str | int | float]
     identifiers: list[Identifier]
+    field_values: FieldValues = Field(default_factory=dict)
+    stock_key: str | None = None
+    stock_location_id: UUID | None = None
+    stock_location_name: str | None = None
+    inventory_location_id: UUID | None = None
+    inventory_location_name: str | None = None
 
 
 class ActivityMetadata(BaseModel):
@@ -257,8 +336,12 @@ class PageQuery(Input):
 class AssetQuery(PageQuery):
     q: str | None = Field(default=None, min_length=1, max_length=128)
     category_id: UUID | None = None
+    model_id: UUID | None = None
+    procurement_id: UUID | None = None
+    vendor_id: UUID | None = None
     status: Status | None = None
     condition: Condition | None = None
+    tracking_mode: TrackingMode | None = None
     archived: Literal["active", "archived", "all"] = "active"
     sort_by: Literal[
         "asset_code",

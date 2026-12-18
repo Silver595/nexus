@@ -1,15 +1,29 @@
 import re
 from collections import Counter, defaultdict
+from contextlib import nullcontext
 from datetime import datetime
+from decimal import Decimal
 from io import BytesIO
 from itertools import batched
 
+from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 from sqlalchemy import Connection, text
 
-from app.assets.models import AssetCreate, IdentifierInput, asset_attributes
-from app.assets.store import ASSET_COLUMNS, EDITABLE
+from app.assets.definitions import SENSITIVE_TEXT, load_definitions
+from app.assets.models import AssetCreate, IdentifierInput
+from app.assets.store import ASSET_COLUMNS, EDITABLE, validated_fields
+from app.spreadsheets.extensions import (
+    SOURCE_FIELDS,
+    RowError,
+    assignment_plan,
+    model_plan,
+    procurement_plan,
+    read_references,
+    stock_plan,
+    typed_values,
+)
 from app.spreadsheets.files import MAX_ROWS, Cell, SpreadsheetError, rows, spreadsheet
 from app.spreadsheets.models import (
     ALIASES,
@@ -28,6 +42,29 @@ def row_has_content(cells):
         cell.unsupported or (cell.value is not None and str(cell.value).strip())
         for cell in cells
     )
+
+
+def selected_rows(sheet, cached):
+    if cached is None:
+        yield from rows(sheet)
+        return
+    for (number, source), (_, calculated) in zip(
+        rows(sheet), rows(cached), strict=True
+    ):
+        yield (
+            number,
+            [
+                calculated[index]
+                if (
+                    cell.formula
+                    and index < len(calculated)
+                    and calculated[index].value is not None
+                    and not calculated[index].unsupported
+                )
+                else cell
+                for index, cell in enumerate(source)
+            ],
+        )
 
 
 def scan(file, filename, aliases=ALIASES):
@@ -49,12 +86,16 @@ def scan(file, filename, aliases=ALIASES):
                 if filename.lower().endswith(".xlsx") and number >= 100:
                     break
             candidate = max(sample, key=lambda entry: entry[1])[0] if sample else 1
-            result.append({"name": name, "header_row": candidate})
+            result.append({"name": name, "header_row": candidate, "empty": not sample})
         return result
 
 
-def inspect(source, filename, worksheet, header, aliases=ALIASES):
-    with spreadsheet(BytesIO(source), filename) as sheets:
+def inspect(source, filename, worksheet, header, aliases=ALIASES, *, opened=None):
+    with (
+        nullcontext(opened)
+        if opened is not None
+        else spreadsheet(BytesIO(source), filename)
+    ) as sheets:
         if worksheet not in sheets:
             raise SpreadsheetError("Choose a worksheet from this upload.")
         values = []
@@ -90,18 +131,25 @@ def inspect(source, filename, worksheet, header, aliases=ALIASES):
         ],
         sample=[
             [
-                str(value)[:120] if value is not None else None
-                for value in (cell.display() for cell in cells)
+                "[excluded sensitive value]"
+                if value is not None
+                and (
+                    re.search(
+                        r"password|secret|token|privatekey|licensekey|apikey",
+                        token(labels[index]),
+                    )
+                    or SENSITIVE_TEXT.search(
+                        str(value).replace("\n", "").replace("\r", "").replace("\t", "")
+                    )
+                )
+                else str(value)[:120]
+                if value is not None
+                else None
+                for index, value in enumerate(cell.display() for cell in cells)
             ]
             for _, cells in values[1:]
         ],
     )
-
-
-class RowError(ValueError):
-    def __init__(self, field, message):
-        self.field = field
-        super().__init__(message)
 
 
 def convert(field: str, cell: Cell, nexus_csv: bool):
@@ -114,7 +162,7 @@ def convert(field: str, cell: Cell, nexus_csv: bool):
         return None
     if isinstance(value, str) and nexus_csv and value.startswith("'"):
         value = value[1:]
-    if field in IDENTIFIERS:
+    if field in IDENTIFIERS or field in {"asset_code", "stock_key"}:
         if isinstance(value, str):
             return value
         if (
@@ -129,15 +177,33 @@ def convert(field: str, cell: Cell, nexus_csv: bool):
             "Excel stored this identifier as a number. Leading zeros or precision may be lost. Recover the original value and enter it as text.",
         )
     if isinstance(value, datetime):
+        if value.time() != datetime.min.time():
+            raise RowError(
+                field, "Use a date without a time or map the source value as text."
+            )
         value = value.date()
     value = str(value)
     if "\x00" in value:
         raise RowError(field, "Remove NUL characters.")
-    if field == "description":
+    if SENSITIVE_TEXT.search(
+        value.replace("\n", "").replace("\r", "").replace("\t", "")
+    ):
+        raise RowError(
+            field, "Exclude sensitive credentials from the inventory workbook."
+        )
+    if field == "description" or field.startswith("field.") and value == value.strip():
         return value
     value = value.strip()
     if field in {"status", "condition", "spec.storage_type"}:
         return re.sub(r"[\s-]+", "_", value.lower())
+    if field == "tax_basis":
+        normalized = re.sub(r"[\s.-]+", "_", value.lower()).strip("_")
+        return {
+            "excluding_gst": "excl_gst",
+            "ex_gst": "excl_gst",
+            "including_gst": "incl_gst",
+            "inc_gst": "incl_gst",
+        }.get(normalized, normalized)
     if field in {
         "spec.ram_gb",
         "spec.storage_gb",
@@ -151,26 +217,33 @@ def convert(field: str, cell: Cell, nexus_csv: bool):
     return value
 
 
-def unpack(definition, number, cells):
+CLEARABLE_FIELDS = (
+    (
+        set(EDITABLE)
+        - {"asset_code", "name", "category_id", "status", "condition", "field_values"}
+    )
+    | {"identifiers"}
+    | {f"spec.{key}" for key in ATTRIBUTES}
+)
+
+
+def unpack(mapping, nexus_csv, cells):
     values = {}
     attributes = {}
     identifiers = []
-    slots = Counter()
     clear = set()
-    for column, field in sorted(definition.mapping.items()):
-        if field in IDENTIFIERS:
-            slots[field] += 1
+    for column, field, slot in mapping:
         if column > len(cells):
             continue
-        value = convert(field, cells[column - 1], definition.nexus_csv)
+        value = convert(field, cells[column - 1], nexus_csv)
         if value is None:
             continue
-        if field in IDENTIFIERS:
+        if slot:
             identifiers.append(
                 {
                     "identifier_type": field,
                     "identifier_value": value,
-                    "slot": slots[field],
+                    "slot": slot,
                 }
             )
         elif field.startswith("spec."):
@@ -179,14 +252,11 @@ def unpack(definition, number, cells):
             clear.update(item.strip() for item in value.split(",") if item.strip())
         else:
             values[field] = value
-    permitted = set(EDITABLE) - {
-        "asset_code",
-        "name",
-        "category_id",
-        "status",
-        "condition",
-    }
-    if clear - (permitted | {"identifiers"} | {f"spec.{key}" for key in ATTRIBUTES}):
+    if any(
+        key not in CLEARABLE_FIELDS
+        and not re.fullmatch(r"field\.[a-z][a-z0-9_]{0,39}", key)
+        for key in clear
+    ):
         raise RowError(
             "clear_fields", "Use supported optional field keys in Clear fields."
         )
@@ -205,7 +275,7 @@ def unpack(definition, number, cells):
             "clear_fields",
             "A specification cannot be supplied and cleared in the same row.",
         )
-    return number, values, attributes, identifiers, clear
+    return values, attributes, identifiers, clear
 
 
 def normalize(connection, pairs, known=None):
@@ -359,18 +429,36 @@ def mark_conflicts(results, duplicates, message):
 
 
 def validate_rows(
-    connection: Connection, source: bytes, filename: str, definition: Preview
+    connection: Connection,
+    source: bytes,
+    filename: str,
+    definition: Preview,
+    revisions: dict[str, int],
+    *,
+    sheets=None,
+    checksum="",
+    workbook=False,
+    max_rows=MAX_ROWS,
+    cached=None,
+    versions=None,
 ):
+    if versions is None:
+        versions = {"models": {}, "procurements": {}}
     parsed = []
     results = {}
     categories = {
         row.id: row
         for row in connection.execute(
-            text(
-                "SELECT id, lower(name) AS name_key, attribute_profile FROM asset_categories"
-            )
+            text("""
+                SELECT c.id, lower(c.name) AS name_key, c.parent_id,
+                    lower(p.name) AS parent_name_key, c.attribute_profile,
+                    c.tracking_mode, c.definition_revision
+                FROM asset_categories c
+                LEFT JOIN asset_categories p ON p.id = c.parent_id
+            """)
         )
     }
+    fields = load_definitions(connection, list(categories))
     names = {row.name_key: row.id for row in categories.values()}
     if (
         set(definition.category_aliases.values())
@@ -379,32 +467,60 @@ def validate_rows(
         raise SpreadsheetError("A mapped category is unavailable.")
     if not definition.mapping:
         raise SpreadsheetError("Map at least one source column.")
-    with spreadsheet(BytesIO(source), filename) as sheets:
+    code_column = next(
+        (
+            position
+            for position, field in definition.mapping.items()
+            if field == "asset_code"
+        ),
+        None,
+    )
+    reviewed_columns = definition.mapping.keys() | definition.exclude_columns
+    slots = Counter()
+    mapping = []
+    for column, field in sorted(definition.mapping.items()):
+        if field in IDENTIFIERS:
+            slots[field] += 1
+        mapping.append((column, field, slots[field]))
+    with (
+        nullcontext(sheets)
+        if sheets is not None
+        else spreadsheet(BytesIO(source), filename)
+    ) as sheets:
         if definition.worksheet not in sheets:
             raise SpreadsheetError("Choose a worksheet from this upload.")
         header_found = False
-        for number, cells in rows(sheets[definition.worksheet]):
+        header_values = []
+        for number, cells in selected_rows(sheets[definition.worksheet], cached):
             if number == definition.header_row:
                 header_found = row_has_content(cells)
+                header_values = [token(str(cell.display() or "")) for cell in cells]
             if number <= definition.header_row or not row_has_content(cells):
                 continue
-            if len(parsed) + len(results) >= MAX_ROWS:
+            if len(parsed) + len(results) >= max_rows:
                 raise SpreadsheetError(
                     f"An import can contain at most {MAX_ROWS:,} rows."
                 )
-            raw_code = next(
-                (
-                    cells[position - 1].value
-                    for position, field in definition.mapping.items()
-                    if field == "asset_code" and position <= len(cells)
-                ),
-                None,
+            raw_code = (
+                cells[code_column - 1].value
+                if code_column is not None and code_column <= len(cells)
+                else None
             )
             if isinstance(raw_code, str):
                 raw_code = raw_code.strip()[:64]
                 raw_code = raw_code.replace("\x00", "") or None
             else:
                 raw_code = None
+            if len(cells) == len(header_values) and all(
+                token(str(cell.display() or "")) == label
+                for cell, label in zip(cells, header_values, strict=True)
+            ):
+                results[number] = ImportRow(
+                    source_row=number,
+                    category="skipped",
+                    reason="Repeated worksheet header.",
+                )
+                continue
             if number in definition.skip_rows:
                 results[number] = ImportRow(
                     source_row=number,
@@ -414,8 +530,16 @@ def validate_rows(
                 )
                 continue
             try:
-                number, values, attrs, identifiers, clear = unpack(
-                    definition, number, cells
+                if workbook and any(
+                    position not in reviewed_columns and row_has_content([cell])
+                    for position, cell in enumerate(cells, 1)
+                ):
+                    raise RowError(
+                        "mapping",
+                        "This row has data in a column not yet reviewed. Inspect and map or exclude that column.",
+                    )
+                values, attrs, identifiers, clear = unpack(
+                    mapping, definition.nexus_csv, cells
                 )
                 parsed.append((number, values, attrs, identifiers, clear))
             except RowError as error:
@@ -479,6 +603,7 @@ def validate_rows(
             continue
         checked.append(entry)
     parsed = checked
+    references = read_references(connection, parsed, definition)
 
     codes = {
         values["asset_code"].lower()
@@ -519,15 +644,18 @@ def validate_rows(
             )
         }
     )
-    allocated = set()
+    allocated = {}
     if by_id:
         allocated.update(
-            connection.execute(
+            (row["asset_id"], row)
+            for row in connection.execute(
                 text("""
-            SELECT asset_id FROM allocations WHERE returned_at IS NULL AND asset_id = ANY(:ids)
+            SELECT al.asset_id, al.person_id, al.assigned_at, al.version, p.person_code
+            FROM allocations al JOIN people p ON p.id=al.person_id
+            WHERE al.returned_at IS NULL AND al.asset_id = ANY(:ids)
         """),
                 {"ids": list(by_id)},
-            ).scalars()
+            ).mappings()
         )
     previous_ids = assets_identifiers(connection, by_id.keys())
     normalize(
@@ -599,16 +727,45 @@ def validate_rows(
             before = {k: previous[k] for k in EDITABLE} if previous else {}
             if previous:
                 before["identifiers"] = previous_ids[asset_id]
-            combined = before | values
+            supplemental = {
+                field: values[field] for field in SOURCE_FIELDS if field in values
+            }
+            combined = before | {
+                key: value
+                for key, value in values.items()
+                if key not in SOURCE_FIELDS and not key.startswith("field.")
+            }
+            if previous:
+                revisions[str(previous["category_id"])] = categories[
+                    previous["category_id"]
+                ].definition_revision
+                combined.setdefault("stock_key", previous["stock_key"])
+                combined["stock_location_id"] = previous["stock_location_id"]
             if not combined.get("category_id") and definition.default_category:
                 combined["category_id"] = definition.default_category
+            broad = supplemental.get("broad_category")
+            if broad and combined.get("category_id") in categories:
+                cat_row = categories[combined["category_id"]]
+                broad_norm = " ".join(broad.lower().split())
+                broad_alias = definition.category_aliases.get(broad)
+                if not cat_row.parent_id or (
+                    cat_row.parent_name_key != broad_norm
+                    and cat_row.parent_id != broad_alias
+                ):
+                    raise RowError(
+                        "broad_category",
+                        "Broad category does not match the selected category's parent.",
+                    )
             specifications = dict(before.get("custom_attributes", {}))
             if "custom_attributes" in clear:
                 specifications.clear()
             for field in clear:
                 if field.startswith("spec."):
                     specifications.pop(field[5:], None)
-                elif field not in {"custom_attributes", "identifiers"}:
+                elif not field.startswith("field.") and field not in {
+                    "custom_attributes",
+                    "identifiers",
+                }:
                     combined[field] = None
             combined["custom_attributes"] = specifications | attrs
             # Validate source identifiers before merging so a duplicate or invalid IMEI cannot be hidden.
@@ -625,12 +782,84 @@ def validate_rows(
                 "identifiers" in clear,
                 normalized,
             )
+            category = categories.get(combined.get("category_id"))
+            if category:
+                revisions[str(category.id)] = category.definition_revision
+            mode = category.tracking_mode if category else "individual"
+            if previous and previous["tracking_mode"] != mode:
+                raise RowError(
+                    "tracking_mode",
+                    "An existing asset cannot change tracking mode through an import.",
+                )
+            combined["field_values"] = typed_values(
+                {
+                    key[6:]: val
+                    for key, val in values.items()
+                    if key.startswith("field.")
+                },
+                fields.get(combined.get("category_id"), []),
+                before.get("field_values", {}),
+                clear,
+            )
+            model_plan(
+                supplemental,
+                combined,
+                previous,
+                references,
+                categories,
+                versions,
+            )
+            procurement = procurement_plan(
+                definition,
+                supplemental,
+                combined,
+                references,
+                versions,
+            )
+            movement = stock_plan(
+                connection,
+                definition,
+                supplemental,
+                combined,
+                previous,
+                mode,
+                references,
+                checksum,
+                number,
+            )
+            assignment = (
+                assignment_plan(
+                    definition,
+                    supplemental,
+                    combined,
+                    allocated.get(asset_id),
+                    references,
+                )
+                if mode == "individual"
+                else None
+            )
             payload = AssetCreate.model_validate(combined)
-            profile = categories[payload.category_id].attribute_profile
-            attrs = asset_attributes(profile, payload.custom_attributes)
+            attrs, field_values = validated_fields(
+                payload,
+                category._mapping if category else None,
+                fields.get(payload.category_id, []),
+                previous,
+                importing=False,
+            )
             proposed = payload.model_copy(
-                update={"custom_attributes": attrs}
-            ).model_dump(mode="json")
+                update={
+                    "custom_attributes": attrs,
+                    "field_values": field_values,
+                    "purchase_cost": payload.purchase_cost.quantize(Decimal("0.01"))
+                    if payload.purchase_cost is not None
+                    else None,
+                }
+            ).model_dump(
+                mode="json",
+                exclude={"stock_key", "stock_location_id", "initial_allocation"}
+                if previous or mode == "individual"
+                else {"initial_allocation"},
+            )
             result_code = proposed["asset_code"]
             candidate_codes[result_code.lower()].append(number)
             if previous:
@@ -642,12 +871,19 @@ def validate_rows(
                 if previous and payload.manufacturer
                 else ""
             )
-            for item in proposed["identifiers"]:
-                lookup = key(item, payload.category_id, proposed_maker, normalized)
-                if lookup is not None:
-                    candidate_keys[lookup].append(number)
+            identifier_scopes = [
+                scope
+                for item in proposed["identifiers"]
+                if (scope := key(item, payload.category_id, proposed_maker, normalized))
+                is not None
+            ]
+            for scope in identifier_scopes:
+                candidate_keys[scope].append(number)
             if previous:
-                old = AssetCreate.model_validate(before).model_dump(mode="json")
+                old = AssetCreate.model_validate(before).model_dump(
+                    mode="json",
+                    exclude={"stock_key", "stock_location_id", "initial_allocation"},
+                )
                 changes = {
                     field: value
                     for field, value in proposed.items()
@@ -656,6 +892,27 @@ def validate_rows(
                 old = {field: old[field] for field in changes}
             else:
                 changes, old = proposed, None
+            if movement:
+                changes["stock_movement"] = movement
+                old = (old or {}) | {"stock_movement": movement["before"]}
+            if assignment:
+                changes["assignment"] = assignment
+                current = allocated.get(asset_id)
+                old = (old or {}) | {
+                    "assignment": current["person_code"] if current else None
+                }
+            if procurement:
+                changes["procurement_create"] = procurement
+            if changes and mode == "quantity":
+                changes["quantity_record"] = True
+            identities = [f"code:{result_code.lower()}"]
+            if asset_id:
+                identities.append(f"asset:{asset_id}")
+            if mode == "quantity":
+                identities.append(
+                    f"stock:{payload.category_id}:{payload.stock_location_id}:{payload.stock_key.lower()}"
+                )
+            identities.extend(f"identifier:{scope!r}" for scope in identifier_scopes)
             results[number] = ImportRow(
                 source_row=number,
                 category=("update" if changes else "unchanged") if previous else "new",
@@ -664,6 +921,7 @@ def validate_rows(
                 version=previous["version"] if previous else None,
                 changes=changes or None,
                 before=old or None,
+                identity=identities,
             )
         except ValidationError as error:
             issue = validation_error(error)
@@ -673,6 +931,14 @@ def validate_rows(
                 asset_code=code,
                 field=issue.field,
                 reason=str(issue),
+            )
+        except HTTPException as error:
+            results[number] = ImportRow(
+                source_row=number,
+                category="invalid",
+                asset_code=code,
+                field="specifications",
+                reason=error.detail["message"],
             )
         except ValueError as error:
             results[number] = ImportRow(
@@ -696,6 +962,8 @@ def validate_rows(
                     "identifiers",
                     "An identifier belongs to a different asset.",
                 )
+    if workbook:
+        return [results[number] for number in sorted(results)]
     mark_conflicts(
         results,
         candidate_codes,

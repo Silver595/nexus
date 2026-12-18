@@ -123,7 +123,9 @@ test("manages custodians, transfers assets, and exports retained allocation hist
   await expect(
     page.getByText("Asset assigned.", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("link", { name, exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name, exact: true }).first(),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Assign asset", exact: true }),
   ).toHaveCount(0);
@@ -158,7 +160,7 @@ test("manages custodians, transfers assets, and exports retained allocation hist
       { code },
     ),
   ).toBe("already_allocated");
-  await page.getByRole("link", { name, exact: true }).click();
+  await page.getByRole("link", { name, exact: true }).first().click();
   await expect(
     page.getByRole("link", { name: new RegExp(code) }),
   ).toBeVisible();
@@ -168,7 +170,7 @@ test("manages custodians, transfers assets, and exports retained allocation hist
       path: `${screens}/people-current-assets.png`,
       fullPage: true,
     });
-  await page.getByRole("link", { name: "Return or transfer" }).click();
+  await page.getByRole("link", { name: new RegExp(code) }).click();
   await page
     .getByRole("button", { name: "Transfer asset", exact: true })
     .click();
@@ -183,7 +185,7 @@ test("manages custodians, transfers assets, and exports retained allocation hist
     page.getByText("Asset transferred.", { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("link", { name: receiver, exact: true }),
+    page.getByRole("link", { name: receiver, exact: true }).first(),
   ).toBeVisible();
   await page.getByRole("button", { name: "Return asset", exact: true }).click();
   await page
@@ -331,12 +333,9 @@ test("previews and applies reviewed bulk assignments and returns", async ({
   await page.goto(`/people/${person.id}`);
   await page.getByRole("button", { name: "Bulk assign" }).click();
   for (const code of codes) {
-    await page
-      .getByRole("searchbox", { name: "Search asset", exact: true })
-      .fill(code);
-    await page
-      .getByRole("combobox", { name: "Asset", exact: true })
-      .selectOption({ label: `${code} Bulk asset` });
+    const assetBox = page.getByRole("combobox", { name: "Asset", exact: true });
+    await assetBox.fill(code);
+    await page.getByRole("option", { name: new RegExp(code) }).click();
     await page.getByRole("button", { name: "Add to selection" }).click();
   }
   await page.getByRole("button", { name: "Preview allocation" }).click();
@@ -370,4 +369,200 @@ test("previews and applies reviewed bulk assignments and returns", async ({
   await expect(page.getByText("2 applied, 0 failed, 0 skipped.")).toBeVisible();
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(page.getByText("No allocations to show.")).toBeVisible();
+});
+
+test("supports initial allocation on registration, unassigned in-use assets, and bidirectional transfers", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  page.setDefaultTimeout(10_000);
+  const account = credentials();
+  const suffix = Date.now().toString(36);
+  const locationName = `Lab-${suffix}`;
+  const categoryName = `Workstations-${suffix}`;
+  const holderName = `Holder-${suffix}`;
+  const nextName = `Next-${suffix}`;
+  const regCode = `REG-${suffix}`;
+  const sharedCode = `UT-CPU-${suffix}`;
+
+  await page.goto("/");
+  await submitLogin(page, account.username, account.password);
+  await expect(
+    page.getByRole("heading", { name: "Assets", exact: true }),
+  ).toBeVisible();
+
+  const session = await (await page.request.get("/api/v1/auth/me")).json();
+  async function apiPost(path: string, data: object) {
+    const response = await page.request.post(`/api/v1${path}`, {
+      data,
+      headers: {
+        Origin: new URL(page.url()).origin,
+        "X-CSRF-Token": session.csrf_token,
+      },
+    });
+    expect(response.status()).toBe(201);
+    return response.json();
+  }
+
+  await apiPost("/people/references/locations", { name: locationName });
+  const category = await apiPost("/categories", { name: categoryName });
+  await apiPost("/people", {
+    person_code: `H-${suffix}`,
+    full_name: holderName,
+  });
+  const nextHolder = await apiPost("/people", {
+    person_code: `N-${suffix}`,
+    full_name: nextName,
+  });
+  // Seed 26 extra available assets so the shared asset sits outside the first 25 results
+  for (let i = 0; i < 26; i++) {
+    await apiPost("/assets", {
+      asset_code: `ZFILL-${suffix}-${i}`,
+      name: `Filler ${i}`,
+      category_id: category.id,
+    });
+  }
+  await apiPost("/assets", {
+    asset_code: sharedCode,
+    name: "Shared OptiPlex",
+    category_id: category.id,
+    status: "in_use",
+    condition: "good",
+  });
+  await apiPost("/assets", {
+    asset_code: `DISP-${suffix}`,
+    name: "Disposed unit",
+    category_id: category.id,
+    status: "disposed",
+  });
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Assets", exact: true }),
+  ).toBeVisible();
+
+  // 1. Register an individual asset with physical location and initial employee assignment
+  await page.getByRole("link", { name: "Add asset" }).click();
+  await page.getByLabel("Asset code", { exact: true }).fill(regCode);
+  await page.getByLabel("Asset name").fill("Registered Laptop");
+  await page
+    .getByRole("combobox", { name: "Category", exact: true })
+    .selectOption({ label: categoryName });
+  await page
+    .getByRole("combobox", { name: "Condition", exact: true })
+    .selectOption("good");
+  await page
+    .getByRole("searchbox", { name: "Search physical location" })
+    .fill(locationName);
+  await page
+    .getByRole("combobox", { name: "Physical location", exact: true })
+    .selectOption({ label: locationName });
+  await page
+    .getByRole("searchbox", { name: "Search assign to employee" })
+    .fill(holderName);
+  await page
+    .getByRole("combobox", { name: "Assign to employee", exact: true })
+    .selectOption({ label: `H-${suffix} ${holderName}` });
+  await page.getByRole("button", { name: "Save asset" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Registered Laptop" }),
+  ).toBeVisible();
+  await expect(page.getByText(locationName, { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: holderName, exact: true }).first(),
+  ).toBeVisible();
+
+  // 2. Navigate to holder profile, verify asset appears, assign the unassigned in_use asset via searchable selector
+  await page
+    .getByRole("link", { name: holderName, exact: true })
+    .first()
+    .click();
+  await expect(
+    page.getByRole("link", { name: new RegExp(regCode) }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Assign asset", exact: true }).click();
+  const assetCombobox = page.getByRole("combobox", {
+    name: "Asset",
+    exact: true,
+  });
+  const dateInput = page.getByLabel("Assignment date");
+  const boxA = await assetCombobox.boundingBox();
+  const boxB = await dateInput.boundingBox();
+  expect(boxA && boxB && boxA.y + boxA.height <= boxB.y + 1).toBeTruthy();
+  await assetCombobox.fill(sharedCode);
+  await page.getByRole("option", { name: new RegExp(sharedCode) }).click();
+  await page.getByRole("button", { name: "Assign asset", exact: true }).click();
+  await expect(
+    page.getByText("Asset assigned.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: new RegExp(sharedCode) }),
+  ).toBeVisible();
+
+  // 3. Transfer directly from employee profile to nextHolder, then verify and return
+  const sharedRow = page.locator("tr", { hasText: sharedCode });
+  await sharedRow.getByRole("button", { name: "Transfer" }).click();
+  await page
+    .getByRole("searchbox", { name: "Search recipient" })
+    .fill(nextName);
+  await page
+    .getByRole("combobox", { name: "Recipient", exact: true })
+    .selectOption({ label: `N-${suffix} ${nextName}` });
+  await page
+    .getByRole("button", { name: "Transfer asset", exact: true })
+    .click();
+  await expect(
+    page.getByText("Asset transferred.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator("tr", { hasText: sharedCode })).toHaveCount(0);
+
+  await page.goto(`/people/${nextHolder.id}`);
+  const nextRow = page.locator("tr", { hasText: sharedCode });
+  await expect(nextRow).toBeVisible();
+  await nextRow.getByRole("button", { name: "Return" }).click();
+  await page
+    .getByRole("combobox", { name: "Return condition", exact: true })
+    .selectOption("good");
+  await page
+    .getByRole("combobox", { name: "Resulting status", exact: true })
+    .selectOption("available");
+  await page.getByRole("button", { name: "Return asset", exact: true }).click();
+  await expect(
+    page.getByText("Asset returned.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator("tr", { hasText: sharedCode })).toHaveCount(0);
+
+  // 4. Verify ineligible asset explanation and explicit transfer via AssetSelector on Employee profile
+  await page.getByRole("button", { name: "Assign asset", exact: true }).click();
+  const nextCombobox = page.getByRole("combobox", {
+    name: "Asset",
+    exact: true,
+  });
+  await nextCombobox.fill(`DISP-${suffix}`);
+  const disposedOption = page.getByRole("option", {
+    name: new RegExp(`DISP-${suffix}`),
+  });
+  await expect(disposedOption).toHaveAttribute("aria-disabled", "true");
+  await expect(disposedOption).toContainText("Status is Disposed.");
+  await disposedOption.click({ force: true });
+  await expect(
+    page.getByText(
+      new RegExp(`DISP-${suffix} cannot be assigned: Status is Disposed`),
+    ),
+  ).toBeVisible();
+  await nextCombobox.fill(regCode);
+  await page.getByRole("option", { name: new RegExp(regCode) }).click();
+  await expect(
+    page.getByText(
+      new RegExp(`Explicit transfer: currently held by ${holderName}`),
+    ),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Transfer asset", exact: true })
+    .click();
+  await expect(
+    page.getByText("Asset transferred.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: new RegExp(regCode) }),
+  ).toBeVisible();
 });

@@ -1,7 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useInventory } from "../assets/api";
-import type { AssetListItem, Page } from "../assets/api";
+import type {
+  AssetListItem,
+  AssetModel,
+  Category,
+  Page,
+  Procurement,
+  Vendor,
+} from "../assets/api";
+import type { Credential } from "../credentials/model";
+import { productLabel } from "../licenses/model";
+import type { Product } from "../licenses/model";
 
 export const referenceKinds = {
   departments: "Departments",
@@ -47,6 +57,7 @@ export type Allocation = {
   asset_code: string;
   asset_name: string;
   asset_version: number;
+  asset_condition: string | null;
   person_id: string;
   person_code: string;
   person_name: string;
@@ -81,7 +92,21 @@ export function usePeopleQuery<T>(path: string, enabled = true) {
   return useQuery({
     queryKey: [
       "inventory",
-      path.startsWith("/allocations") ? "allocations" : "people",
+      path.startsWith("/allocations")
+        ? "allocations"
+        : path.startsWith("/licenses")
+          ? "licenses"
+          : path.startsWith("/credentials")
+            ? "credentials"
+            : path.startsWith("/asset-models")
+              ? "asset-models"
+              : path.startsWith("/vendors")
+                ? "vendors"
+                : path.startsWith("/procurements")
+                  ? "procurements"
+                  : path.startsWith("/categories")
+                    ? "categories"
+                    : "people",
       path,
     ],
     enabled,
@@ -99,12 +124,29 @@ export function useDebounced(value: string) {
   return query;
 }
 
-export type Selectable = AssetListItem | PersonSummary | Reference;
+export type Selectable =
+  | AssetListItem
+  | PersonSummary
+  | Reference
+  | Product
+  | Credential
+  | AssetModel
+  | Vendor
+  | Procurement
+  | Category;
 export function itemLabel(
   item: Selectable | Pick<AssetListItem, "asset_code" | "name">,
 ) {
   if ("asset_code" in item) return `${item.asset_code} ${item.name}`;
   if ("person_code" in item) return `${item.person_code} ${item.full_name}`;
+  if ("publisher" in item) return productLabel(item);
+  if ("credential_type" in item) return item.name;
+  if ("invoice_reference" in item)
+    return `${item.vendor_name} · ${item.invoice_reference}${item.purchase_date ? ` (${item.purchase_date})` : ""}`;
+  if ("suggested_name" in item)
+    return `${item.manufacturer ? `${item.manufacturer} ` : ""}${item.name} (${item.category_path})`;
+  if ("contact_name" in item) return item.name;
+  if ("attribute_profile" in item) return item.path || item.name;
   return item.path;
 }
 export function params(values: Record<string, string | number | null>) {

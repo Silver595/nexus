@@ -33,7 +33,7 @@ export function Selector({
         <input
           type="search"
           value={input}
-          maxLength={128}
+          maxLength={path.startsWith("/credentials") ? 100 : 128}
           onChange={(event) => setInput(event.target.value)}
         />
       </label>

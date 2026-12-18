@@ -43,6 +43,7 @@ class Cell:
     value: str | int | float | bool | date | None
     number_format: str | None = None
     unsupported: bool = False
+    formula: bool = False
 
     def display(self):
         if self.unsupported:
@@ -237,7 +238,7 @@ PARSER_ERRORS = (
 
 
 @contextmanager
-def spreadsheet(file, filename, *, verify=False):
+def spreadsheet(file, filename, *, verify=False, cached=False):
     file.seek(0)
     signature = file.read(8)
     file.seek(0)
@@ -254,7 +255,7 @@ def spreadsheet(file, filename, *, verify=False):
                 verify_workbook(file)
                 file.seek(0)
             workbook = load_workbook(
-                file, read_only=True, data_only=False, keep_links=False
+                file, read_only=True, data_only=cached, keep_links=False
             )
             try:
                 if not workbook.worksheets or len(workbook.worksheets) > MAX_SHEETS:
@@ -343,6 +344,7 @@ def rows(sheet) -> Iterator[tuple[int, list[Cell]]]:
                             cell.value,
                             getattr(cell, "number_format", None),
                             cell.data_type in {"f", "e"},
+                            cell.data_type == "f",
                         )
                         for cell in values
                     ],

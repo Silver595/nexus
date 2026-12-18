@@ -21,7 +21,6 @@ export async function getSession(signal: AbortSignal): Promise<Session | null> {
   if (!response.ok) throw new AuthError(response.status);
   return readSession(response);
 }
-
 async function readSession(response: Response): Promise<Session> {
   const session: Session | null = await response.json();
   if (

@@ -21,7 +21,8 @@ COPY backend/migrations ./migrations
 RUN install -d -m 0700 -o 10001 -g 10001 /run/nexus-vault
 USER 10001:10001
 EXPOSE 8000
-CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--no-access-log"]
+# Let the API loop take the GIL sooner during CPU-heavy spreadsheet work.
+CMD ["python", "-c", "import sys, uvicorn; sys.setswitchinterval(0.0005); uvicorn.main()", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--no-access-log"]
 
 FROM backend AS app
 COPY --from=frontend /build/dist /app/frontend

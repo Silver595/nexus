@@ -1,16 +1,19 @@
 import { AllocationPanel } from "../people/Allocations";
 import { AssetCredentials } from "../credentials/List";
+import { RelatedLicenses } from "../licenses/Related";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import {
   kinds,
   label,
+  taxBasisLabels,
   useCategories,
   useInventory,
   useInventorySave,
 } from "./api";
 import type { Activity, Asset, Page } from "./api";
+import { Stock } from "./Stock";
 
 export const specificationNames: Record<string, string> = {
   ram_gb: "RAM (GB)",
@@ -31,6 +34,7 @@ export function useAsset(id: string | undefined) {
   return useQuery({
     queryKey: ["inventory", "assets", id],
     enabled: !!id,
+    staleTime: 15_000,
     retry: false,
     queryFn: ({ signal }) => request<Asset>(`/assets/${id}`, { signal }),
   });
@@ -44,6 +48,9 @@ export function AssetDetail() {
   const save = useInventorySave<Asset>("assets");
   const [notice, setNotice] = useState(state?.saved ? "Asset saved." : "");
   const asset = assetQuery.data;
+  const definition = categories.data?.find(
+    (category) => category.id === asset?.category_id,
+  );
   const backTo = state?.backTo ?? "/assets";
 
   return (
@@ -129,18 +136,35 @@ export function AssetDetail() {
           )}
           <dl className="detail-grid">
             {Object.entries({
-              Category: categories.data?.find(
-                (category) => category.id === asset.category_id,
-              )?.name,
+              Category:
+                asset.category_path ??
+                asset.category_name ??
+                categories.data?.find(
+                  (category) => category.id === asset.category_id,
+                )?.path ??
+                categories.data?.find(
+                  (category) => category.id === asset.category_id,
+                )?.name,
+              "Catalog model": asset.model_catalog_name,
               Manufacturer: asset.manufacturer,
               Model: asset.model,
+              Location: asset.location_name,
+              Ownership: asset.ownership,
               Status: label(asset.status),
               Condition: label(asset.condition),
+              ...(asset.tracking_mode === "quantity"
+                ? { Quantity: asset.stock_quantity ?? 0 }
+                : {}),
+              Vendor: asset.vendor_name,
+              "Invoice reference": asset.invoice_reference,
               "Purchase date": asset.purchase_date,
               "Purchase amount":
                 asset.purchase_cost !== null
                   ? `${asset.purchase_cost} ${asset.currency}`
                   : null,
+              "Tax basis": asset.tax_basis
+                ? taxBasisLabels[asset.tax_basis]
+                : null,
               "Warranty expiry": asset.warranty_expiry,
               "Last updated": new Date(asset.updated_at).toLocaleString(),
             }).map(([key, value]) => (
@@ -149,6 +173,22 @@ export function AssetDetail() {
                 <dd>{value ?? "—"}</dd>
               </div>
             ))}
+            {asset.tracking_mode === "individual" && (
+              <div>
+                <dt>Custodian</dt>
+                <dd>
+                  {asset.holder_id && asset.holder_name ? (
+                    <Link to={`/people/${asset.holder_id}`}>
+                      {asset.holder_name}
+                    </Link>
+                  ) : asset.status === "in_use" ? (
+                    "Shared / unassigned"
+                  ) : (
+                    "—"
+                  )}
+                </dd>
+              </div>
+            )}
           </dl>
           {categories.isError && (
             <p role="alert">
@@ -164,27 +204,30 @@ export function AssetDetail() {
               <p className="preserve-lines">{asset.description}</p>
             </section>
           )}
-          <section className="detail-section">
-            <h2>Identifiers</h2>
-            {asset.identifiers.length ? (
-              <dl className="detail-grid">
-                {asset.identifiers.map((value) => (
-                  <div key={`${value.identifier_type}-${value.slot}`}>
-                    <dt>
-                      {kinds[value.identifier_type]}
-                      {value.slot > 1 ? ` ${value.slot}` : ""}
-                    </dt>
-                    <dd>{value.identifier_value}</dd>
-                  </div>
-                ))}
-              </dl>
-            ) : (
-              <p>No identifiers recorded.</p>
-            )}
-          </section>
+          {asset.tracking_mode === "individual" && (
+            <section className="detail-section">
+              <h2>Identifiers</h2>
+              {asset.identifiers.length ? (
+                <dl className="detail-grid">
+                  {asset.identifiers.map((value) => (
+                    <div key={`${value.identifier_type}-${value.slot}`}>
+                      <dt>
+                        {kinds[value.identifier_type]}
+                        {value.slot > 1 ? ` ${value.slot}` : ""}
+                      </dt>
+                      <dd>{value.identifier_value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : (
+                <p>No identifiers recorded.</p>
+              )}
+            </section>
+          )}
           <section className="detail-section">
             <h2>Specifications</h2>
-            {Object.keys(asset.custom_attributes).length ? (
+            {Object.keys(asset.custom_attributes).length ||
+            Object.keys(asset.field_values).length ? (
               <dl className="detail-grid">
                 {Object.entries(asset.custom_attributes).map(([key, value]) => (
                   <div key={key}>
@@ -192,13 +235,38 @@ export function AssetDetail() {
                     <dd>{value}</dd>
                   </div>
                 ))}
+                {definition?.fields
+                  .filter((field) => field.key in asset.field_values)
+                  .map((field) => {
+                    const value = asset.field_values[field.key];
+                    return (
+                      <div key={field.id}>
+                        <dt>
+                          {field.label}
+                          {field.retired_at ? " (retired)" : ""}
+                        </dt>
+                        <dd>
+                          {typeof value === "boolean"
+                            ? value
+                              ? "Yes"
+                              : "No"
+                            : value}
+                        </dd>
+                      </div>
+                    );
+                  })}
               </dl>
             ) : (
               <p>No specifications recorded.</p>
             )}
           </section>
-          <AllocationPanel asset={asset} />
+          {asset.tracking_mode === "quantity" ? (
+            <Stock asset={asset} />
+          ) : (
+            <AllocationPanel asset={asset} />
+          )}
           <AssetCredentials id={asset.id} />
+          <RelatedLicenses assetId={asset.id} />
           <ActivityHistory id={asset.id} />
         </>
       )}
@@ -220,6 +288,7 @@ function ActivityHistory({ id }: { id: string }) {
   const limit = 20;
   const activity = useQuery({
     queryKey: ["inventory", "assets", id, "activity", offset],
+    staleTime: 15_000,
     retry: false,
     queryFn: ({ signal }) =>
       request<Page<Activity>>(

@@ -1,6 +1,25 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "playwright/test";
 import { credentials, submitLogin } from "./auth-fixture";
+
+function runVaultControl(control: string, action: string) {
+  if (control.endsWith(".py")) {
+    const venv =
+      process.platform === "win32"
+        ? fileURLToPath(
+            new URL("../../backend/.venv/Scripts/python.exe", import.meta.url),
+          )
+        : fileURLToPath(
+            new URL("../../backend/.venv/bin/python", import.meta.url),
+          );
+    const py = process.env.NEXUS_PYTHON || (existsSync(venv) ? venv : "python");
+    execFileSync(py, [control, action], { stdio: "ignore", timeout: 60_000 });
+    return;
+  }
+  execFileSync(control, [action], { stdio: "ignore", timeout: 60_000 });
+}
 
 test("links, authorizes, replaces, archives and recovers synthetic credentials", async ({
   page,
@@ -137,7 +156,7 @@ test("links, authorizes, replaces, archives and recovers synthetic credentials",
       path: `${screens}/credential-list.png`,
       fullPage: true,
     });
-  execFileSync(control, ["seal"], { stdio: "ignore", timeout: 30_000 });
+  runVaultControl(control, "seal");
   await page.getByRole("button", { name: "Refresh vault status" }).click();
   await expect(page.getByText("Vault Sealed", { exact: false })).toBeVisible();
   await page.getByRole("link", { name: credential }).click();
@@ -157,7 +176,7 @@ test("links, authorizes, replaces, archives and recovers synthetic credentials",
   await expect(
     page.getByText("Available during unseal", { exact: true }),
   ).toBeVisible();
-  execFileSync(control, ["restart"], { stdio: "ignore", timeout: 60_000 });
+  runVaultControl(control, "restart");
   await page.goto(detail);
   await expect(
     page.getByText("Vault Available", { exact: false }),

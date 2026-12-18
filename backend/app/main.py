@@ -18,11 +18,13 @@ from starlette.concurrency import run_in_threadpool
 
 from app.assets.api import integrity_response
 from app.assets.api import router as asset_router
+from app.assets.catalog import router as catalog_router
 from app.auth.api import PREFIX, AuthBoundary, is_inventory_path, router
 from app.auth.passwords import dummy_hash
 from app.config import Settings, load_settings
 from app.credentials.api import router as credential_router
 from app.credentials.vault import Vault
+from app.licenses.api import router as license_router
 from app.people.api import router as people_router
 from app.spreadsheets.api import router as spreadsheet_router
 from app.spreadsheets.store import expire
@@ -91,7 +93,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(spreadsheet_router)
     app.include_router(credential_router)
     app.include_router(asset_router)
+    app.include_router(catalog_router)
     app.include_router(people_router)
+    app.include_router(license_router)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(
@@ -159,10 +163,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         @app.get("/assets", include_in_schema=False)
         @app.get("/assets/{asset_path:path}", include_in_schema=False)
         @app.get("/categories", include_in_schema=False)
+        @app.get("/categories/{category_path:path}", include_in_schema=False)
         @app.get("/credentials", include_in_schema=False)
         @app.get("/credentials/{credential_path:path}", include_in_schema=False)
         @app.get("/people", include_in_schema=False)
         @app.get("/people/{person_path:path}", include_in_schema=False)
+        @app.get("/licenses", include_in_schema=False)
+        @app.get("/licenses/{license_path:path}", include_in_schema=False)
         def frontend() -> FileResponse:
             return FileResponse(
                 index,

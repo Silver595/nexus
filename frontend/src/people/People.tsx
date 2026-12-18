@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { label, useInventory } from "../assets/api";
 import { useTask } from "../spreadsheets/api";
 import { AllocationPanel } from "./Allocations";
+import { RelatedLicenses } from "../licenses/Related";
 import { usePeopleQuery } from "./api";
 import type { Person } from "./api";
 import { Selector } from "./Selector";
@@ -104,6 +105,7 @@ export function PersonDetail() {
             ))}
           </dl>
           <AllocationPanel person={person} />
+          <RelatedLicenses personId={person.id} />
         </>
       )}
     </>

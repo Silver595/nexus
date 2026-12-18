@@ -19,14 +19,19 @@ from starlette.responses import StreamingResponse
 from app.assets import store as inventory
 from app.assets.api import read, read_session, write
 from app.assets.models import AssetQuery, Page, PageQuery
+from app.licenses import spreadsheets as license_import
+from app.licenses import store as licenses
+from app.licenses.models import LicenseExport
 from app.people import spreadsheets as people_import
-from app.spreadsheets import preview, store
+from app.spreadsheets import inventory_export, preview, store, workbook
 from app.spreadsheets.files import SpreadsheetError, download_file
 from app.spreadsheets.models import (
     ALIASES,
     ATTRIBUTES,
     FIELDS,
     IDENTIFIERS,
+    LICENSE_ALIASES,
+    LICENSE_FIELDS,
     OPTIONS,
     PEOPLE_ALIASES,
     Confirm,
@@ -35,9 +40,12 @@ from app.spreadsheets.models import (
     ImportQuery,
     ImportRow,
     ImportTarget,
+    Preset,
+    PresetInput,
     Preview,
     Selection,
     Sheet,
+    WorkbookPreview,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["spreadsheets"])
@@ -85,8 +93,15 @@ def authenticate_upload(request):
 def finish_upload(request, file, name, checksum, target):
     try:
         sheets = preview.scan(
-            file, name, PEOPLE_ALIASES if target == "people" else ALIASES
+            file,
+            name,
+            {"people": PEOPLE_ALIASES, "licenses": LICENSE_ALIASES, "assets": ALIASES}[
+                target
+            ],
         )
+        if target == "licenses":
+            file.seek(0)
+            license_import.verify_source(file, name)
     except SpreadsheetError as error:
         raise spreadsheet_problem(error) from None
     file.seek(0)
@@ -184,18 +199,26 @@ def get_job(request: Request, id: UUID) -> ImportJob:
 
 @router.post("/imports/{id}/sheet")
 def sheet(request: Request, id: UUID, selection: Selection) -> Sheet:
-    with write(request) as (connection, session):
+    with processing(), write(request) as (connection, session):
         job = store.job_row(connection, session["user_id"], id, source=True)
         store.check_draft(job)
-    with processing():
         try:
-            return preview.inspect(
+            result = preview.inspect(
                 job["source"],
                 job["filename"],
                 selection.worksheet,
                 selection.header_row,
-                PEOPLE_ALIASES if job["target"] == "people" else ALIASES,
+                {"people": PEOPLE_ALIASES, "licenses": LICENSE_ALIASES}.get(
+                    job["target"]
+                )
+                if job["target"] != "assets"
+                else workbook.suggestions(connection),
             )
+            if job["target"] == "assets":
+                result.presets = workbook.available_presets(
+                    connection, session["user_id"], result
+                )
+            return result
         except SpreadsheetError as error:
             raise spreadsheet_problem(error) from None
 
@@ -216,16 +239,88 @@ def validate(request: Request, id: UUID, definition: Preview) -> ImportJob:
                 "CSV escaping is available for CSV files only.",
             )
         connection.execute(text("SET LOCAL statement_timeout = '15s'"))
+        revisions = None
+        versions = None
         try:
-            validator = (
-                people_import.validate_rows
-                if job["target"] == "people"
-                else preview.validate_rows
-            )
-            data = validator(connection, job["source"], job["filename"], definition)
+            if job["target"] == "people":
+                data = people_import.validate_rows(
+                    connection, job["source"], job["filename"], definition
+                )
+            elif job["target"] == "licenses":
+                data = license_import.validate_rows(
+                    connection, job["source"], job["filename"], definition
+                )
+            else:
+                revisions = {}
+                versions = {"models": {}, "procurements": {}}
+                data = preview.validate_rows(
+                    connection,
+                    job["source"],
+                    job["filename"],
+                    definition,
+                    revisions,
+                    checksum=job["checksum"],
+                    versions=versions,
+                )
+                workbook.check_procurement_conflicts(data)
         except SpreadsheetError as error:
             raise spreadsheet_problem(error) from None
-        return store.update_preview(connection, id, definition, data)
+        return store.update_preview(
+            connection, id, definition, data, revisions, versions=versions
+        )
+
+
+@router.post("/imports/{id}/workbook-preview")
+def validate_workbook(
+    request: Request, id: UUID, configuration: WorkbookPreview
+) -> ImportJob:
+    with processing(), write(request, snapshot=True) as (connection, session):
+        actor = session["user_id"]
+        job = store.job_row(connection, actor, id, source=True, lock=True)
+        store.check_draft(job)
+        if job["target"] != "assets":
+            raise inventory.problem(422, "import_target", "Select an asset workbook.")
+        connection.execute(text("SET LOCAL statement_timeout = '15s'"))
+        try:
+            data, revisions, versions = workbook.validate(
+                connection, actor, job, configuration.worksheets
+            )
+        except SpreadsheetError as error:
+            raise spreadsheet_problem(error) from None
+        return store.update_preview(
+            connection,
+            id,
+            configuration.worksheets[0],
+            data,
+            revisions,
+            configuration.worksheets,
+            versions=versions,
+        )
+
+
+@router.post("/imports/{id}/presets", status_code=201)
+@router.patch("/imports/{id}/presets/{preset_id}")
+def mapping_preset(
+    request: Request, id: UUID, payload: PresetInput, preset_id: UUID | None = None
+) -> Preset:
+    with processing(), write(request) as (connection, session):
+        actor = session["user_id"]
+        job = store.job_row(connection, actor, id, source=True, lock=True)
+        store.check_draft(job)
+        if job["target"] != "assets" or payload.definition.target != "assets":
+            raise inventory.problem(
+                422,
+                "import_target",
+                "Mapping presets are available for asset workbooks.",
+            )
+        selected = payload.definition
+        try:
+            sheet = preview.inspect(
+                job["source"], job["filename"], selected.worksheet, selected.header_row
+            )
+            return workbook.save_preset(connection, actor, sheet, payload, preset_id)
+        except SpreadsheetError as error:
+            raise spreadsheet_problem(error) from None
 
 
 @router.get("/imports/{id}/rows")
@@ -236,12 +331,13 @@ def results(
     | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
     offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+    worksheet: Annotated[str | None, Query(max_length=31)] = None,
 ) -> Page[ImportRow]:
     with read_session(request) as (connection, session):
         actor = session["user_id"]
         job = store.summary(store.job_row(connection, actor, id))
         return store.preview_rows(
-            connection, job, PageQuery(limit=limit, offset=offset), category
+            connection, job, PageQuery(limit=limit, offset=offset), category, worksheet
         )
 
 
@@ -281,12 +377,11 @@ def errors(request: Request, id: UUID):
         job = store.summary(store.job_row(connection, actor, id))
         if job.status == "expired":
             raise inventory.problem(409, "import_closed", "This import has expired.")
-        worksheet = job.configuration.worksheet if job.configuration else ""
         rows = connection.execute(
             text("""
-            SELECT source_row, asset_code, field, reason FROM asset_import_rows
+            SELECT worksheet, source_row, asset_code, field, reason FROM asset_import_rows
             WHERE import_id=:id AND category IN ('conflict','invalid','skipped')
-            ORDER BY source_row
+            ORDER BY worksheet, source_row
         """),
             {"id": id},
         ).yield_per(400)
@@ -295,7 +390,11 @@ def errors(request: Request, id: UUID):
             [
                 "Worksheet",
                 "Source row",
-                "Person code" if job.target == "people" else "Asset code",
+                {
+                    "people": "Person code",
+                    "licenses": "Entitlement reference",
+                    "assets": "Asset code",
+                }[job.target],
                 "Field",
                 "Reason",
                 "Suggested action",
@@ -311,7 +410,7 @@ def errors(request: Request, id: UUID):
                     if field
                     else "Review the row selection.",
                 )
-                for number, code, field, reason in rows
+                for worksheet, number, code, field, reason in rows
             ),
             "Import errors",
         )
@@ -327,9 +426,42 @@ def template(request: Request, format: Literal["csv", "xlsx"] = "xlsx"):
     )
 
 
+@router.get("/licenses/import-template")
+def license_template(request: Request, format: Literal["csv", "xlsx"] = "xlsx"):
+    with read(request):
+        pass
+    return attachment(
+        download_file(format, LICENSE_FIELDS.values(), (), "Licenses"),
+        format,
+        "nexus-license-template",
+    )
+
+
+@router.get("/licenses/export")
+def export_licenses(request: Request, query: Annotated[LicenseExport, Query()]):
+    source, order, params = licenses.listing(query)
+    columns = [
+        f"p.{field}"
+        if field in license_import.PRODUCT_COLUMNS
+        else f"e.{field}::text"
+        if field == "amount"
+        else f"e.{field}"
+        for field in LICENSE_FIELDS
+    ]
+    with processing(), read(request) as connection:
+        records = connection.execute(
+            text(f"SELECT {', '.join(columns)} {source} ORDER BY {order}"), params
+        ).yield_per(400)
+        file = download_file(query.format, LICENSE_FIELDS.values(), records, "Licenses")
+    return attachment(file, query.format, "nexus-licenses")
+
+
 @router.post("/assets/export")
 def export(request: Request, definition: Export):
-    with processing(), write(request) as (connection, _):
+    with (
+        processing(),
+        write(request, snapshot=definition.layout != "legacy") as (connection, _),
+    ):
         try:
             filters = AssetQuery.model_validate(
                 definition.filters if definition.scope == "filtered" else {}
@@ -357,6 +489,18 @@ def export(request: Request, definition: Export):
                 )
             where += " AND a.id = ANY(:selection)"
             params["selection"] = definition.asset_ids
+        if definition.layout != "legacy":
+            try:
+                file = inventory_export.generate(
+                    connection, where, order, params, definition
+                )
+            except IllegalCharacterError:
+                raise inventory.problem(
+                    422,
+                    "export_characters",
+                    "An asset contains control characters unsupported by Excel. Export CSV or correct the asset.",
+                ) from None
+            return attachment(file, definition.format, "nexus-assets")
         projections = ", ".join(
             "c.name AS category_name" if field == "category_id" else f"a.{field}"
             for field in FIELDS
@@ -365,7 +509,8 @@ def export(request: Request, definition: Export):
             connection.execution_options(stream_results=True)
             .execute(
                 text(f"""
-                SELECT {projections}, a.custom_attributes, a.archived_at, a.created_at, a.updated_at, identifiers.values
+                SELECT {projections}, a.custom_attributes, a.field_values, a.tracking_mode,
+                  a.archived_at, a.created_at, a.updated_at, identifiers.values
                 FROM assets a JOIN asset_categories c ON c.id = a.category_id
                 LEFT JOIN LATERAL (
                     SELECT jsonb_object_agg(identifier_type || ':' || slot, identifier_value) AS values
@@ -393,6 +538,12 @@ def export(request: Request, definition: Export):
 
 def export_rows(rows):
     for row in rows:
+        if row["field_values"] or row["tracking_mode"] == "quantity":
+            raise inventory.problem(
+                422,
+                "export_flexible_assets",
+                "This selection contains stock records or custom field values the current spreadsheet format cannot preserve. Export individual assets without custom values.",
+            )
         identifiers = row["values"] or {}
         yield (
             *(

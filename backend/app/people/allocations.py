@@ -15,6 +15,7 @@ JOINS = """
 """
 FIELDS = """
     al.id, al.asset_id, a.asset_code, a.name AS asset_name, a.version AS asset_version,
+    a.condition AS asset_condition,
     al.person_id, p.person_code, p.full_name AS person_name, d.name AS department,
     al.assigned_at, al.expected_return_at, al.returned_at, al.assignment_condition,
     al.return_condition, al.assigned_by, al.returned_by, al.assignment_notes,
@@ -83,6 +84,12 @@ def list_allocations(connection, query):
 def eligibility(connection, payload, selection, *, lock):
     asset = inventory._asset_row(connection, selection.asset_id, lock=lock)
     inventory._require_version(asset, selection.version)
+    if asset["tracking_mode"] == "quantity":
+        raise inventory.problem(
+            422,
+            "individual_asset_required",
+            "Use a stock movement for quantity records.",
+        )
     if asset["archived_at"]:
         raise inventory.problem(
             409, "asset_archived", "Restore this asset before allocating it."
@@ -104,14 +111,14 @@ def eligibility(connection, payload, selection, *, lock):
             raise inventory.problem(
                 409, "already_allocated", "This asset is already assigned."
             )
-        if asset["status"] != "available" or asset["condition"] in (
+        if asset["status"] not in ("available", "in_use") or asset["condition"] in (
             "damaged",
             "non_functional",
         ):
             raise inventory.problem(
                 409,
                 "asset_ineligible",
-                "Assign an available asset in usable condition.",
+                "Assign an available or unassigned in-use asset in usable condition.",
             )
     else:
         if not current:
@@ -154,7 +161,7 @@ def eligibility(connection, payload, selection, *, lock):
     return asset, current, condition
 
 
-def move(connection, actor, payload, selection, *, result=True):
+def move(connection, actor, payload, selection, *, result=True, import_id=None):
     asset, current, condition = eligibility(connection, payload, selection, lock=True)
     if current is not None:
         connection.execute(
@@ -212,7 +219,7 @@ def move(connection, actor, payload, selection, *, result=True):
         payload.action
     ]
     inventory._record(
-        connection, asset["id"], actor, action, asset["version"] + 1, changed
+        connection, asset["id"], actor, action, asset["version"] + 1, changed, import_id
     )
     if result:
         row = (

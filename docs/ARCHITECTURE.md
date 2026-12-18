@@ -12,13 +12,13 @@ React Router protects the existing workspace and password-change form. TanStack 
 
 Migration 0003 adds categories, assets, identifiers, and asset activity. Migration 0004 extends serial-number identifiers to eight slots and enforces per-asset normalized uniqueness even when the manufacturer is unknown. Assets have UUIDs, a category foreign key, and an independent human-readable asset code. Category names trim and collapse whitespace and are unique under PostgreSQL lowercase comparison. Category edits can change the name and description. The attribute profile is set when the category is created, so renaming it keeps existing equipment specifications valid.
 
-| Identifier | Normalization and uniqueness |
-| --- | --- |
-| Asset code | Trim surrounding whitespace and compare case-insensitively. Codes contain 1–64 ASCII letters, digits, periods, hyphens or underscores and begin with a letter or digit. Codes remain reserved after archival. |
-| Serial number (`serial`) | Trim whitespace and compare case-insensitively within the normalized manufacturer and category. Preserve punctuation and leading zeros. Serials must be unique within each asset. Without a manufacturer, no cross-asset uniqueness applies. Slots 1–8. |
-| IMEI (`imei`) | Trim surrounding whitespace. Require exactly 15 ASCII digits and a valid Luhn check digit. PostgreSQL enforces one global uniqueness rule across slots 1 and 2. |
-| Service tag (`service_tag`) | Trim whitespace and compare case-insensitively within the normalized manufacturer. A manufacturer is required. Slot 1. |
-| Inventory barcode (`barcode`) | Trim surrounding whitespace and compare case-sensitively. Uniqueness applies to inventory-issued item labels. Shared product barcodes, such as UPCs, are outside this field. Slots 1–8. |
+| Identifier                    | Normalization and uniqueness                                                                                                                                                                                                                            |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Asset code                    | Trim surrounding whitespace and compare case-insensitively. Codes contain 1–64 ASCII letters, digits, periods, hyphens or underscores and begin with a letter or digit. Codes remain reserved after archival.                                           |
+| Serial number (`serial`)      | Trim whitespace and compare case-insensitively within the normalized manufacturer and category. Preserve punctuation and leading zeros. Serials must be unique within each asset. Without a manufacturer, no cross-asset uniqueness applies. Slots 1–8. |
+| IMEI (`imei`)                 | Trim surrounding whitespace. Require exactly 15 ASCII digits and a valid Luhn check digit. PostgreSQL enforces one global uniqueness rule across slots 1 and 2.                                                                                         |
+| Service tag (`service_tag`)   | Trim whitespace and compare case-insensitively within the normalized manufacturer. A manufacturer is required. Slot 1.                                                                                                                                  |
+| Inventory barcode (`barcode`) | Trim surrounding whitespace and compare case-sensitively. Uniqueness applies to inventory-issued item labels. Shared product barcodes, such as UPCs, are outside this field. Slots 1–8.                                                                 |
 
 The identifier record preserves its original string and a generated normalized value. Scoped identifiers reference the asset's UUID, category, and generated manufacturer key in a composite foreign key. Manufacturer normalization trims and collapses whitespace and lowercases the result in PostgreSQL. The foreign key cascades scope changes, so unique indexes revalidate them inside the asset transaction. Archived assets retain their identifiers. An identifier edit supplies the complete desired array. Unchanged type, slot, and value combinations retain their ID and creation timestamp. Changed combinations are replaced.
 
@@ -30,13 +30,13 @@ Create, edit, archive and restore commit with their activity events. Identifier 
 
 Specify `attribute_profile` on category creation to choose a profile. When omitted, familiar names such as Laptop, Desktop, Mobile, Monitor, Router, and Switch select their corresponding profile. Other names use `general`. Attribute values are scalars and all listed keys are optional.
 
-| Profile | Accepted keys |
-| --- | --- |
-| `general` | Empty object |
+| Profile    | Accepted keys                                                                                                     |
+| ---------- | ----------------------------------------------------------------------------------------------------------------- |
+| `general`  | Empty object                                                                                                      |
 | `computer` | `processor`, `ram_gb`, `storage_gb`, `storage_type` (`ssd`, `hdd`, `hybrid`, `emmc`, `other`), `operating_system` |
-| `mobile` | `ram_gb`, `storage_gb`, `operating_system`, `color` |
-| `monitor` | `screen_size_inches`, `resolution` in WIDTHxHEIGHT form |
-| `network` | `port_count`, `management_ip` (IPv4 or IPv6), `firmware_version` |
+| `mobile`   | `ram_gb`, `storage_gb`, `operating_system`, `color`                                                               |
+| `monitor`  | `screen_size_inches`, `resolution` in WIDTHxHEIGHT form                                                           |
+| `network`  | `port_count`, `management_ip` (IPv4 or IPv6), `firmware_version`                                                  |
 
 The API validates ranges, lengths, and types. RAM, storage, and port count are integers. Purchase cost is fixed-precision `numeric(14,2)`, non-negative, and paired with a recognized ISO 4217 code from the iso-codes 4.20.1 list. The API serializes the amount as a decimal string. Enter equipment specifications in attributes and keep credentials out of the inventory.
 
@@ -44,24 +44,34 @@ The API validates ranges, lengths, and types. RAM, storage, and port count are i
 
 Load `/api/v1/openapi.json` for input, detail, list, pagination, and error schemas. All inventory endpoints require the existing session cookie. Mutations require the configured same-origin `Origin` and the session's `X-CSRF-Token`.
 
-| Method and path | Behavior |
-| --- | --- |
-| `GET /api/v1/categories` | Paginate categories ordered by lowercase name and UUID |
-| `POST /api/v1/categories` | Create a category and return 201 |
-| `GET /api/v1/categories/{id}` | Read a category by UUID |
-| `PATCH /api/v1/categories/{id}` | Edit the name or description |
-| `GET /api/v1/assets` | Return compact asset summaries with the first serial number by slot |
-| `POST /api/v1/assets` | Create an asset and its identifiers, returning detail and 201 |
-| `GET /api/v1/assets/{id}` | Return full detail with identifiers, including archived assets |
-| `PATCH /api/v1/assets/{id}` | Apply supplied fields and return the updated asset |
-| `POST /api/v1/assets/{id}/archive` and `/restore` | Change archival state with a JSON body containing `version` |
-| `GET /api/v1/assets/{id}/activity` and `GET /api/v1/activity` | Paginate activity in descending activity ID order |
+| Method and path                                               | Behavior                                                            |
+| ------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `GET /api/v1/categories`                                      | Paginate categories ordered by lowercase name and UUID              |
+| `POST /api/v1/categories`                                     | Create a category and return 201                                    |
+| `GET /api/v1/categories/{id}`                                 | Read a category by UUID                                             |
+| `PATCH /api/v1/categories/{id}`                               | Edit the name or description                                        |
+| `GET /api/v1/assets`                                          | Return compact asset summaries with the first serial number by slot |
+| `POST /api/v1/assets`                                         | Create an asset and its identifiers, returning detail and 201       |
+| `GET /api/v1/assets/{id}`                                     | Return full detail with identifiers, including archived assets      |
+| `PATCH /api/v1/assets/{id}`                                   | Apply supplied fields and return the updated asset                  |
+| `POST /api/v1/assets/{id}/archive` and `/restore`             | Change archival state with a JSON body containing `version`         |
+| `GET /api/v1/assets/{id}/activity` and `GET /api/v1/activity` | Paginate activity in descending activity ID order                   |
 
 Lists return `items`, `total`, `limit`, and `offset`. The default limit is 50, the maximum 200, and the maximum offset 100,000. The count and page share one read snapshot. Asset filters are `category_id`, `status`, `condition`, and `archived=active|archived|all`. Active is the default. Statuses are `available`, `in_use`, `maintenance`, `retired`, `missing`, and `disposed`. Conditions are `new`, `good`, `fair`, `damaged`, `non_functional`, and `unknown`. Archival is separate from both.
 
-Use `q` for a bounded, case-insensitive literal substring of the name, code, manufacturer, model, or identifier. Identifier matches use a membership test, so multiple matches still produce one asset. `sort_by` allows `asset_code`, `name`, `manufacturer`, `model`, `status`, `condition`, `created_at`, and `updated_at`. Set `sort_dir=asc|desc`. The default is descending update time. Nulls sort last and UUID breaks ties.
+Use `q` for a bounded, case-insensitive literal substring of the name, code, manufacturer, model, or identifier. Identifier matches use a membership test, so multiple matches still produce one asset. When `q` is supplied, `list_assets` materializes matching asset IDs once before counting and fetching the page so search predicates are evaluated once per request. `AssetListItem` and `Asset` include derived read-only `category_name`, `location_name` (from `LOCATION_PATHS`), and current allocation holder fields (`holder_id`, `holder_code`, `holder_name`, `holder_assigned_at`, `allocation_id`, `allocation_version`) joined from existing tables on the paginated rows. `POST /api/v1/assets` accepts an optional `initial_allocation` on individual assets and executes asset creation and `allocations.move` in one transaction. `sort_by` allows `asset_code`, `name`, `manufacturer`, `model`, `status`, `condition`, `created_at`, and `updated_at`. Set `sort_dir=asc|desc`. The default is descending update time. Nulls sort last and UUID breaks ties.
 
 Omitted PATCH fields retain their values. For nullable fields, explicit null clears the value. A cost and currency are supplied or cleared together. Supplying attributes or identifiers replaces that collection, including clearing it with `{}` or `[]`. A stale-version 409 includes `detail.code=stale_version` and `detail.current_version`. Duplicate codes, category names, and identifiers return 409. Validation failures return 422 without echoing request fields or database errors.
+
+## Flexible asset management
+
+Migration `0009` defaults every existing asset and category to individual tracking. A category has a tracking mode and a definition revision. A relational definition belongs to one category and retains its UUID, key and type after creation. The administrator can change the label, display order, requirement and bounded rules, or retire the field. Category revisions guard edits. Definition changes check saved values, including archived assets, before committing. Asset writes share-lock the category and validate both the legacy profile and the bounded `field_values` object. Retired values are preserved on asset edits.
+
+Quantity records use the existing asset UUID and asset code, plus a stock item key and location. PostgreSQL reserves one record per normalized item key, category and location. Shared item keys identify transfer-compatible records within a category. Transfers also require matching condition. The database checks balance ranges and rejects individual identifier and allocation writes for quantity rows. A movement locks both affected records in UUID order, checks their versions and updates balances, asset activity and append-only movement history in one transaction. An operation UUID and request fingerprint return the saved movement on an identical retry. Corrections are additional movements.
+
+`POST /api/v1/categories/{id}/fields` creates a definition and `PATCH /api/v1/categories/{id}/fields/{field_id}` edits or retires it. `GET` and `POST /api/v1/assets/{id}/movements` read and post movements. `GET /api/v1/assets/{id}/stock-destinations` returns compatible active destinations. Exact decimal fields use strings with up to twelve digits before and six digits after the decimal point. Quantity is a whole number. Changing the category of a populated custom-field record would detach saved values, so the API rejects the change. A stock record keeps its category, item key and location throughout its history.
+
+Asset imports use the shared field validator, preserve existing custom values and store the relevant definition revisions in the preview. A change invalidates execution of the accepted preview. V0.6 extends these rules to dynamic mapping and stock movements.
 
 ## Spreadsheet transfers
 
@@ -73,7 +83,11 @@ Imports use the existing inventory field keys, with `category_id` mapped from a 
 
 A normalized code, a validated scoped identifier or an explicit asset code can identify a record. The proposed operation is a conflict if these keys identify different targets, multiple rows target the same asset, or the target is archived. Preview resolves lookups in batches using PostgreSQL's normalization and records affected asset versions. A rotated confirmation token identifies the exact source, worksheet, mappings, review choices and versions. Execution locks affected versions and checks PostgreSQL uniqueness again. The database serializes import execution with an advisory lock. Creates use set-based inserts in groups of 250. Updates reuse the existing edit service. Both modes commit all accepted rows, identifiers, events and the job status together. In valid-row mode, savepoints isolate known row failures inside that transaction. A disconnected client can check or replay the same confirmation token to get the committed result. A stopped process or unexpected database failure rolls back the transaction.
 
-`POST /api/v1/assets/export` accepts XLSX or CSV and the active, filtered, selected, or archived scope. It reuses inventory filter and sort rules and exports all matching pages. Select up to 1,000 individual records per selection. `GET /api/v1/assets/import-template` downloads a header-only template in either format. Export and template use the same deterministically ordered identifier columns. The exported archive and timestamp columns are informational.
+Revision `0010` adds worksheet names to the staged row key and backfills old jobs. It also adds administrator-owned presets with optimistic revisions and ordered-header signatures. `POST /api/v1/imports/{id}/workbook-preview` takes one mapping definition per selected asset worksheet. It parses one workbook under the existing aggregate bounds, reconciles normalized identity collisions across sheets, and stages a single confirmation token. Repeated headers are skipped. Content from the same previously applied checksum is identified in review using the persisted worksheet, row and asset reference. Historical or unrelated worksheets are excluded through explicit worksheet selection. The existing single-sheet API and People import remain available.
+
+Advanced mappings use `field.<key>` for typed configurable fields. The importer uses active location paths or explicit aliases and active employee codes, unique names or explicit aliases. Revision `0011` adds a nullable physical location relationship for individual inventory. Stock location remains part of a quantity record's identity. The importer stages a stock balance or addition and applies it through the stock ledger. Additions require a stable movement reference and deduplicate independently of the upload and filename. Assignment changes need an explicit source date and use the custody service. The application commits each accepted row and its dependent movements together, with strict rollback or row-isolated valid-only application.
+
+`POST /api/v1/assets/export` accepts XLSX or CSV and the active, filtered, selected, or archived scope. The legacy layout preserves its original columns and API behavior. The inventory report includes current inventory, stock locations and balances, configured values, and current custody. The round-trip layout omits unused specification and identifier columns and rejects selections beyond the import bounds. Source worksheets, asset revisions, custody history, movement history and secrets remain database or vault records. `GET /api/v1/assets/import-template` downloads the original header-only template.
 
 ## Credentials
 
@@ -85,8 +99,26 @@ Revision 0007 adds two trigram indexes for inventory substring queries. The comb
 
 Revision 0008 adds the directory, departments, designations, locations, allocations, and bulk request outcomes. People are asset holders and have independent UUIDs and case-insensitive person codes. An optional department or designation has a globally unique normalized name. Locations have unique sibling names, including root locations. Location changes serialize ancestor checks so concurrent moves cannot create cycles. Archived reference records remain attached to existing people. A location's spreadsheet label is its full path, such as `Office / Floor / Room`.
 
-An active allocation has no return date. PostgreSQL enforces one active allocation per asset with a partial unique index. Single and bulk writes lock the asset before the holder and check current versions. Assignment puts an available asset in use. Transfers close the prior allocation and open its replacement in one transaction. Returns set the supplied condition and move the asset to available or maintenance. Damaged and non-functional assets must return to maintenance. PostgreSQL blocks incompatible status and archive changes even when they arrive through the inventory spreadsheet pipeline. Allocation writes and asset activity commit together.
+An active allocation has no return date. PostgreSQL enforces one active allocation per asset with a partial unique index. Single and bulk writes lock the asset before the holder and check current versions. Assignment puts an available or unassigned `in_use` individual asset in usable condition into `in_use` with an active holder, leaving shared/unassigned `in_use` assets supported without requiring a named employee. Transfers close the prior allocation and open its replacement in one transaction. Returns set the supplied condition and move the asset to available or maintenance. Damaged and non-functional assets must return to maintenance. PostgreSQL blocks incompatible status and archive changes even when they arrive through the inventory spreadsheet pipeline. Allocation writes and asset activity commit together. Both Asset details and Employee details reuse `/api/v1/allocations` for assign, transfer, and return actions, using a single accessible searchable `AssetSelector` that displays holder, location, availability, and explicit transfer or ineligibility reasons.
 
 Strict bulk execution rolls back on any unresolved conflict. Valid-only mode handles expected per-asset conflicts using savepoints and records outcomes and the idempotency key in the same transaction. Unexpected persistence errors roll back the batch. People and allocation listings are paginated, including selectors. Reports can filter by person or department and use the person's current department, including for historical rows. Allocation history retains person and asset links, condition, dates and responsible administrators.
 
 The API exposes `/api/v1/people`, `/api/v1/people/references/{kind}` and `/api/v1/allocations`. Allocation preview, execution and report endpoints are under `/api/v1/allocations/{preview,execute,report}`. People templates and exports are under `/api/v1/people`. Uploads use `/api/v1/imports?target=people` and share the spreadsheet parser, draft lifecycle and execution controls. The stored draft carries its target and matches people by normalized person code. Blank updates preserve existing values and unsupported reference names require correction. A round trip preserves any archived reference already attached to the person. Finished imports retain row outcomes and release the source and before/after changes.
+
+## Software licensing
+
+Revision `0012` adds the catalog, entitlements, assignments and append-only events. Revision `0013` narrows the runtime insert and update privileges. Catalog identity is case-insensitive across publisher, name, edition and product version. The case-insensitive entitlement reference stays reserved through archival. Amounts use PostgreSQL `numeric(18,6)` and decimal strings in JSON. Active assignments count against purchased capacity. Null capacity represents unmetered terms.
+
+Assignment changes lock the entitlement and check its version. Partial unique indexes prevent duplicate active assignments. A PostgreSQL trigger updates the allocated count in the same transaction, and the entitlement constraint rejects oversubscription and capacity reductions below the count. Reassignment revokes and inserts atomically. People and Assets remain the source of assignee identity. An assignment records entitlement usage without changing asset custody. Renewal updates the current terms and stores the previous and saved terms in the event. Date status compares the current database date with the effective, expiry and renewal dates.
+
+The REST routes are under `/api/v1/licenses/products`, `/api/v1/licenses/entitlements`, and `/api/v1/licenses/allocations` (paginated by `person_id` or `asset_id` for connected views without exposing credentials). Entitlement detail has allocation and history pages and explicit renew, archive and restore actions. License transfers use `/api/v1/imports?target=licenses` and the existing upload, preview, confirmation and error-report endpoints. New records resolve an existing product by its catalog identity. A duplicate reference in the same selected worksheet is a conflict. An earlier effective date for a known entitlement is rejected. Confirmation checks entitlement versions and locks the referenced catalog rows before applying batched inserts or updates. Each batch appends audit events in the same statement. Strict imports roll back the transaction on a conflict. Valid-row imports use savepoints and record row failures. Completed imports retain outcomes and release source bytes and proposed changes. Downloads contain the current filtered entitlement metadata.
+
+Lists and histories apply SQL limits and offsets. Text search matches catalog labels once per product and uses the filtered entitlement result to return both the requested page and the exact total.
+
+## Classification, model catalog and procurement
+
+Revision `0014` extends `asset_categories` with optional hierarchical `parent_id`, replaces global category name uniqueness with a parent-scoped functional index (`coalesce(parent_id, sentinel)`), and enforces recursive cycle checks serialized under advisory locks. `inventory_filter` expands `category_id` to its full descendant subtree so broad-category filters include child asset types.
+
+`asset_models` (`/api/v1/asset-models`) defines reusable catalog templates keyed on `(category_id, manufacturer_key, name_key)` with `suggested_name`, validated `default_attributes`, `default_field_values`, notes, optimistic `version`, and archival. Category edits on models already referenced by assets are rejected. Selecting a model on `AssetEditor` populates blank/new fields and defaults while keeping `assets` independent so per-unit specification overrides and subsequent template edits never silently overwrite existing physical asset records.
+
+`vendors` (`/api/v1/vendors`) and `procurements` (`/api/v1/procurements`) store supplier metadata and invoice references scoped uniquely by `(vendor_id, lower_norm(invoice_reference))`. `assets` optionally link `model_id` and `procurement_id` and track organizational `ownership` and `tax_basis` (`excl_gst`, `incl_gst`, `exempt`, `unknown`) separately from employee custody and physical location. Multiple assets may reference one procurement while retaining individual `purchase_cost` and `warranty_expiry` values. Spreadsheet imports support `broad_category`, `model_id`, `ownership`, `vendor`, `invoice_reference`, `tax_basis`, `model_aliases`, `vendor_aliases`, explicit `approve_new_procurements`, model/procurement stale-preview version verification, and `roundtrip`/`inventory`/`legacy` export layouts.

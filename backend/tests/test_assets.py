@@ -16,6 +16,13 @@ ORIGIN = "http://127.0.0.1:5173"
 ACCOUNT = {"username": "inventory-test", "password": "synthetic inventory password"}
 PREFIX = "/api/v1"
 TABLES = (
+    "license_events",
+    "license_allocations",
+    "license_entitlements",
+    "software_products",
+    "asset_import_presets",
+    "asset_stock_movements",
+    "asset_category_fields",
     "allocation_batches",
     "allocations",
     "people",
@@ -31,6 +38,9 @@ TABLES = (
     "asset_activity",
     "asset_identifiers",
     "assets",
+    "procurements",
+    "vendors",
+    "asset_models",
     "asset_categories",
     "auth_events",
     "auth_sessions",
@@ -502,6 +512,31 @@ def test_search_filter_and_stable_pagination(client):
         ("extra", "no"),
     ):
         assert client.get(f"{PREFIX}/assets", params={key: value}).status_code == 422
+
+    for code, manufacturer in (
+        ("ORDER-1", None),
+        ("ORDER-2", "Zulu"),
+        ("ORDER-3", "Alpha"),
+    ):
+        assert (
+            register(client, laptop["id"], code, manufacturer=manufacturer).status_code
+            == 201
+        )
+    for direction, expected in (
+        ("asc", ["ORDER-3", "ORDER-2"]),
+        ("desc", ["ORDER-2", "ORDER-3"]),
+    ):
+        params = {
+            "q": "ORDER-",
+            "sort_by": "manufacturer",
+            "sort_dir": direction,
+            "limit": 2,
+        }
+        first = client.get(f"{PREFIX}/assets", params=params).json()
+        second = client.get(f"{PREFIX}/assets", params={**params, "offset": 2}).json()
+        assert first["total"] == second["total"] == 3
+        assert [row["asset_code"] for row in first["items"]] == expected
+        assert [row["asset_code"] for row in second["items"]] == ["ORDER-1"]
 
 
 def test_duplicate_and_stale_writes_under_concurrency(client):

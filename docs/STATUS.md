@@ -1,0 +1,17 @@
+# Project status
+
+V0.6 extends the asset importer with selected worksheets, versioned mapping presets, reconciliation and auditable stock and custody changes. It shipped with Alembic revision `0011`. V0.5 provides versioned category fields and whole-unit stock. V0.4 provides People and individual asset custody. The upgrade preserves those records and relationships.
+
+The isolated Windows development project is `nexus-dev-win` at `http://127.0.0.1:8081`. The [Windows startup command](../README.md#synthetic-development-on-windows) uses Docker Desktop's Linux engine. Production vault recovery remains pending separately, including verification of the original TLS and operator recovery material.
+
+Imports preserve saved custom values, enforce required fields, invalidate stale previews and record worksheet and row provenance. The new export layouts carry supported asset values and current relationships. They carry neither operational history nor vault secrets. Company workbook acceptance and reconciliation await authorized source material and business approval. [Workbook walkthrough](WORKBOOK_IMPORT.md)
+
+Fresh PostgreSQL initialization and isolated restoration and upgrade from `0009` were verified for V0.6. V0.6.1 keeps migration `0011`. The final scheduler change reduced 10,000-row preview read p95 to 62.0–67.6 ms. Cold load, warm navigation, direct input response, frame consistency and initial JavaScript met their budgets in the final browser run. Playwright interaction timing remains recorded above budget. [Verification backlog](BACKLOG.md) · [Performance measurements](PERFORMANCE.md#final-v061-investigation)
+
+V0.6.1 is accepted with a narrow 10,000-row concurrent confirmation exception of 150.7–155.2 ms p95 against 150 ms. V0.6.2 completed separate masked previews and the final review of two asset-status workbooks. The original register is the proposed base. Company changes await source-owner approval, duplicate decisions, identifier checks, the stock count and reference mappings. [Final inventory reconciliation](INVENTORY_RECONCILIATION.md#final-review)
+
+V0.7 adds the software catalog, license entitlements, People and Assets assignments, renewal history, OpenBao credential links, and metadata spreadsheet transfers. The current Alembic revision is `0013`. Company inventory reconciliation and original vault recovery remain separate. Later employee work extends the existing People and Allocation modules. [V0.7 verification](BACKLOG.md#v07-software-license-management)
+
+V0.7.1 consolidates asset registration, location selection, bidirectional custody allocation, searchable asset selection (including unassigned `in_use` equipment such as `UT-EL-CPU-001`), and connected asset/employee views (custodian, location, and related license allocations without exposing secrets). It kept Alembic revision `0013`. [V0.7.1 verification](BACKLOG.md#v071-allocation-and-workflow-consolidation)
+
+V0.7.2 adds hierarchical classification (`asset_categories.parent_id`), the reusable `asset_models` catalog with per-unit specification overrides and non-retroactive template edits, vendor and invoice-scoped `procurements` with distinct `ownership` and `tax_basis` metadata, unified 7-step asset registration with inline model/vendor/procurement creation, and spreadsheet roundtrip/legacy compatibility on Alembic revision `0014`. [V0.7.2 verification](BACKLOG.md#v072-hierarchical-classification-reusable-models-and-procurement) · [Handover](HANDOVER.md)

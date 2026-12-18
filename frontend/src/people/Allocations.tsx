@@ -13,6 +13,7 @@ import type {
   Outcome,
   Person,
 } from "./api";
+import { AssetSelector } from "./AssetSelector";
 import { Selector } from "./Selector";
 
 type Selection = AllocationSelection & { name: string };
@@ -40,6 +41,9 @@ export function AllocationPanel({
   const [history, setHistory] = useState(false);
   const [action, setAction] = useState<AllocationAction | null>(null);
   const [bulk, setBulk] = useState(false);
+  const [boundAllocation, setBoundAllocation] = useState<
+    Allocation | undefined
+  >(undefined);
   const [notice, setNotice] = useState("");
   const scope = params({
     asset_id: asset?.id ?? null,
@@ -52,9 +56,21 @@ export function AllocationPanel({
   const assignment = current.data?.items[0];
   const personActive =
     person && person.status === "active" && !person.archived_at;
-  function begin(operation: AllocationAction, multiple = false) {
+  const assetAssignable =
+    !!asset &&
+    current.isSuccess &&
+    !asset.archived_at &&
+    (asset.status === "available" || asset.status === "in_use") &&
+    !["damaged", "non_functional"].includes(asset.condition) &&
+    !assignment;
+  function begin(
+    operation: AllocationAction,
+    multiple = false,
+    row?: Allocation,
+  ) {
     setNotice("");
     setBulk(multiple);
+    setBoundAllocation(row);
     setAction(operation);
   }
   return (
@@ -91,18 +107,25 @@ export function AllocationPanel({
             </div>
           </dl>
         ) : (
-          <p>No current holder.</p>
+          <p>
+            {asset.status === "in_use"
+              ? "No named holder (marked In use — shared or unassigned)."
+              : "No current holder."}
+          </p>
         ))}
+      {asset && current.isSuccess && !assignment && !assetAssignable && (
+        <p>
+          {asset.archived_at
+            ? "Restore this asset before assigning it."
+            : ["damaged", "non_functional"].includes(asset.condition)
+              ? `Cannot assign while condition is ${label(asset.condition)}.`
+              : `Cannot assign while status is ${label(asset.status)}.`}
+        </p>
+      )}
       {notice && <p role="status">{notice}</p>}
       {!action && (
         <div className="form-actions">
-          {((asset &&
-            current.isSuccess &&
-            !asset.archived_at &&
-            asset.status === "available" &&
-            !["damaged", "non_functional"].includes(asset.condition) &&
-            !assignment) ||
-            personActive) && (
+          {(assetAssignable || personActive) && (
             <button onClick={() => begin("assign")}>Assign asset</button>
           )}
           {assignment && (
@@ -137,16 +160,23 @@ export function AllocationPanel({
       )}
       {action && (
         <MovementForm
-          key={`${action}-${bulk}`}
+          key={`${action}-${bulk}-${boundAllocation?.id ?? "none"}`}
           action={action}
           bulk={bulk}
           asset={asset}
           person={person}
-          current={assignment}
-          close={() => setAction(null)}
+          current={boundAllocation ?? assignment}
+          boundAllocation={boundAllocation}
+          close={() => {
+            setBoundAllocation(undefined);
+            setAction(null);
+          }}
           done={(message) => {
             setNotice(message);
-            if (!bulk) setAction(null);
+            if (!bulk) {
+              setBoundAllocation(undefined);
+              setAction(null);
+            }
           }}
         />
       )}
@@ -156,6 +186,8 @@ export function AllocationPanel({
           scope={scope}
           title="Current assets table"
           personActions
+          onTransfer={(entry) => begin("transfer", false, entry)}
+          onReturn={(entry) => begin("return", false, entry)}
         />
       )}
       {history && (
@@ -177,11 +209,12 @@ function localDate() {
 }
 
 function MovementForm({
-  action,
+  action: initialAction,
   bulk,
   asset,
   person,
   current: startingAllocation,
+  boundAllocation,
   close,
   done,
 }: {
@@ -190,15 +223,25 @@ function MovementForm({
   asset?: Asset;
   person?: Person;
   current?: Allocation;
+  boundAllocation?: Allocation;
   close: () => void;
   done: (message: string) => void;
 }) {
   const request = useInventory();
   const queries = useQueryClient();
   const task = useTask();
+  const [action, setAction] = useState<AllocationAction>(initialAction);
+  const [selectedHolder, setSelectedHolder] = useState<{
+    id: string;
+    version: number;
+    person_id: string;
+    person_name: string;
+    assigned_at: string;
+  } | null>(null);
+  const transferringAway = !!boundAllocation && action === "transfer";
   const [recipient, setRecipient] = useState({
-    id: person?.id ?? "",
-    name: person?.full_name ?? "",
+    id: person && !transferringAway ? person.id : "",
+    name: person && !transferringAway ? person.full_name : "",
   });
   const [chosen, setChosen] = useState<Selection[]>([]);
   const [chosenAsset, setChosenAsset] = useState<AssetListItem | null>(null);
@@ -207,7 +250,7 @@ function MovementForm({
   const returnQuery = useDebounced(returnSearch);
   const returns = usePeopleQuery<Page<Allocation>>(
     `/allocations?${params({ person_id: person?.id ?? null, limit: 25, q: returnQuery })}`,
-    !!person && action === "return",
+    !!person && bulk && action === "return",
   );
   const [mode, setMode] = useState("strict");
   const [skip, setSkip] = useState<string[]>([]);
@@ -227,13 +270,22 @@ function MovementForm({
           allocation_version: current?.version,
           name: itemLabel(asset),
         }
-      : null,
+      : boundAllocation
+        ? {
+            asset_id: boundAllocation.asset_id,
+            version: boundAllocation.asset_version,
+            allocation_version: boundAllocation.version,
+            name: `${boundAllocation.asset_code} ${boundAllocation.asset_name}`,
+          }
+        : null,
   );
+  const activeHolder = current ?? selectedHolder;
   const selections = fixed ? [fixed] : chosen;
+  const needsRecipient = action !== "return" && (!person || transferringAway);
 
   async function refresh() {
     await Promise.all(
-      ["assets", "people", "allocations", "activity"].map((key) =>
+      ["assets", "people", "allocations", "activity", "licenses"].map((key) =>
         queries.invalidateQueries({ queryKey: ["inventory", key] }),
       ),
     );
@@ -252,10 +304,28 @@ function MovementForm({
         <p>
           {fixed.name}
           {current ? ` · Holder ${current.person_name}` : ""}
-          {asset ? ` · Condition ${label(asset.condition)}` : ""}
+          {asset
+            ? ` · Condition ${label(asset.condition)}`
+            : boundAllocation?.asset_condition
+              ? ` · Condition ${label(boundAllocation.asset_condition)}`
+              : ""}
         </p>
       )}
-      {person && <p>{person.full_name}</p>}
+      {person && (
+        <p>
+          {transferringAway
+            ? `Current holder: ${person.full_name}`
+            : `Recipient: ${person.full_name}`}
+        </p>
+      )}
+      {selectedHolder && person && (
+        <p role="status">
+          Explicit transfer: currently held by{" "}
+          <strong>{selectedHolder.person_name}</strong> since{" "}
+          {selectedHolder.assigned_at}. Submitting transfers custody to{" "}
+          {person.full_name}.
+        </p>
+      )}
       {!pending && (
         <form
           className="inventory-form"
@@ -265,7 +335,9 @@ function MovementForm({
             const data = new FormData(event.currentTarget);
             const body = {
               action,
-              person_id: recipient.id || null,
+              person_id: needsRecipient
+                ? recipient.id || null
+                : (person?.id ?? activeHolder?.person_id ?? null),
               date: data.get("date"),
               expected_return_at: data.get("expected_return_at") || null,
               condition: data.get("condition") || null,
@@ -313,46 +385,79 @@ function MovementForm({
           <fieldset disabled={!!task.pending}>
             <legend>Allocation details</legend>
             <div className="field-grid">
-              {!person && action !== "return" && (
+              {needsRecipient && (
                 <Selector
                   label="Recipient"
                   path="/people?status=active"
                   value={recipient.id}
                   selected={recipient.name}
                   required
-                  exclude={current ? [current.person_id] : []}
+                  exclude={activeHolder ? [activeHolder.person_id] : []}
                   choose={(id, item) =>
                     setRecipient({ id, name: item ? itemLabel(item) : "" })
                   }
                 />
               )}
-              {!asset && action === "assign" && (
-                <Selector
-                  label="Asset"
-                  path="/assets?status=available"
-                  value={chosenAsset?.id ?? ""}
-                  selected={chosenAsset ? itemLabel(chosenAsset) : ""}
-                  exclude={bulk ? chosen.map((item) => item.asset_id) : []}
-                  choose={(_, item) => {
-                    const match = item && "asset_code" in item ? item : null;
-                    setChosenAsset(match);
-                    if (!bulk)
-                      setChosen(
-                        match
-                          ? [
-                              {
-                                asset_id: match.id,
-                                version: match.version,
-                                name: itemLabel(match),
-                              },
-                            ]
-                          : [],
-                      );
-                  }}
-                />
+              {!fixed && (action === "assign" || selectedHolder) && (
+                <div className="wide-field">
+                  <AssetSelector
+                    label="Asset"
+                    selected={chosenAsset}
+                    targetPersonId={person?.id}
+                    allowTransfer={!bulk}
+                    exclude={bulk ? chosen.map((item) => item.asset_id) : []}
+                    onSelect={(match, selectedMode) => {
+                      setChosenAsset(match);
+                      if (bulk) return;
+                      if (
+                        selectedMode === "transfer" &&
+                        match.allocation_id &&
+                        match.allocation_version &&
+                        match.holder_id &&
+                        match.holder_name &&
+                        match.holder_assigned_at
+                      ) {
+                        setAction("transfer");
+                        setSelectedHolder({
+                          id: match.allocation_id,
+                          version: match.allocation_version,
+                          person_id: match.holder_id,
+                          person_name: match.holder_name,
+                          assigned_at: match.holder_assigned_at,
+                        });
+                        setChosen([
+                          {
+                            asset_id: match.id,
+                            version: match.version,
+                            allocation_version: match.allocation_version,
+                            name: itemLabel(match),
+                          },
+                        ]);
+                      } else {
+                        setAction("assign");
+                        setSelectedHolder(null);
+                        setChosen([
+                          {
+                            asset_id: match.id,
+                            version: match.version,
+                            name: itemLabel(match),
+                          },
+                        ]);
+                      }
+                    }}
+                    onClear={() => {
+                      setChosenAsset(null);
+                      if (!bulk) {
+                        setAction("assign");
+                        setSelectedHolder(null);
+                        setChosen([]);
+                      }
+                    }}
+                  />
+                </div>
               )}
-              {person && action === "return" && (
-                <div className="selector">
+              {person && bulk && action === "return" && (
+                <div className="selector wide-field">
                   <label>
                     Search allocated assets
                     <input
@@ -402,7 +507,7 @@ function MovementForm({
                   type="date"
                   required
                   defaultValue={localDate()}
-                  min={current?.assigned_at}
+                  min={activeHolder?.assigned_at}
                 />
               </label>
               {action !== "return" && (
@@ -639,10 +744,14 @@ function AllocationList({
   scope,
   title,
   personActions = false,
+  onTransfer,
+  onReturn,
 }: {
   scope: string;
   title: string;
   personActions?: boolean;
+  onTransfer?: (entry: Allocation) => void;
+  onReturn?: (entry: Allocation) => void;
 }) {
   const [offset, setOffset] = useState(0);
   const limit = 20;
@@ -748,9 +857,26 @@ function AllocationList({
                   </td>
                   {personActions && (
                     <td>
-                      <Link to={`/assets/${entry.asset_id}`}>
-                        Return or transfer
-                      </Link>
+                      <div className="form-actions">
+                        {onTransfer && (
+                          <button
+                            type="button"
+                            className="secondary"
+                            onClick={() => onTransfer(entry)}
+                          >
+                            Transfer
+                          </button>
+                        )}
+                        {onReturn && (
+                          <button
+                            type="button"
+                            className="secondary"
+                            onClick={() => onReturn(entry)}
+                          >
+                            Return
+                          </button>
+                        )}
+                      </div>
                     </td>
                   )}
                 </tr>

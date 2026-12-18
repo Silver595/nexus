@@ -66,8 +66,13 @@ test("the production frontend and migrated database report ready", async ({
     expect(url.origin).toBe(origin);
     return url.pathname;
   });
-  expect(paths).toHaveLength(9);
-  expect(paths).toEqual(
+  const icon = await request.get("/static/favicon.png");
+  expect(icon.ok()).toBe(true);
+  const workspaceRequests = paths.filter(
+    (path) => path !== "/static/favicon.png",
+  );
+  expect(workspaceRequests).toHaveLength(9);
+  expect(workspaceRequests).toEqual(
     expect.arrayContaining([
       "/",
       expect.stringMatching(/^\/static\/IBMPlexMono-Medium-[\w-]+\.woff2$/),

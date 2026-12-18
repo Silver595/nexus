@@ -1,0 +1,27 @@
+# NEXUS Handover
+
+- **Project objective:** Self-hosted internal IT operations and infrastructure management platform (modular monolith: FastAPI + Pydantic v2 + SQLAlchemy 2 + Psycopg 3 + Alembic + PostgreSQL 18 + OpenBao + React 19 + TypeScript + Vite + React Router + TanStack Query, same-origin deployment).
+- **Latest implemented milestone:** **V0.7.2 — Hierarchical Classification, Reusable Models and Procurement** (building on V0.1–V0.7.1).
+- **Current implementation checkpoint:** Branch `main` checkpoint for V0.5 through V0.7.2 (following `4b14eb8`). Isolated Windows development stack `nexus-dev-win` is running healthy at `http://127.0.0.1:8081` (upgraded in place from `0013` to `0014`) with all 25 existing synthetic assets (including `UT-EL-CPU-001`) preserved.
+- **Next approved task:** Await explicit operator decision on manual Git review/checkpointing, company inventory reconciliation approvals, or starting V0.8 (employee onboarding/offboarding). Do not implement relationship graphs, configurable register redesign, maintenance modules, or employee lifecycle workflows until approved.
+- **Current migration revision:** `0014` ([0014_classification_models_procurement.py](file:///C:/Applications/nexus/backend/migrations/versions/0014_classification_models_procurement.py)).
+- **Important architecture decisions:**
+  - `asset_categories` supports hierarchical `parent_id` with parent-scoped normalized duplicate prevention (`asset_category_name_key`), advisory-locked recursive cycle checks, subtree `category_id` asset filtering, an expandable category tree UI (`Categories.tsx`), and full preservation of flat legacy category IDs/rows without automatic remapping.
+  - `asset_models` provides reusable catalog templates (`category_id`, `manufacturer`, `name`, `suggested_name`, `default_attributes`, `default_field_values`, notes, archive/restore, normalized identity uniqueness, and category-in-use guard) used to auto-populate blank/new asset forms while keeping unit-level overrides independent and never rewriting existing assets when templates change.
+  - `vendors` and `procurements` model vendor-scoped invoice records (`(vendor_id, lower_norm(invoice_reference))`), linked from assets alongside per-asset `ownership`, `tax_basis`, `purchase_date`, `purchase_cost`, `currency`, and `warranty_expiry`, with inline creation preserved during asset registration without losing drafts.
+  - Spreadsheet imports support `broad_category`, `model_id`, `ownership`, `vendor`, `invoice_reference`, `tax_basis`, `model_aliases`, `vendor_aliases`, explicit `approve_new_procurements`, procurement conflict detection, and stale-preview invalidation (`model_versions`, `procurement_versions`), while exports offer `roundtrip`, `inventory`, and backward-compatible `legacy` layouts.
+  - Operational status, physical condition, custody, physical location, archival, ownership, and procurement remain distinct concepts; unassigned `in_use` individual assets (`UT-EL-CPU-001`) and model-free assets remain fully supported.
+- **Current working-tree status:** V0.5–V0.7.2 checkpointed cleanly on `main`. Original `nexus` Compose environment and `.env`/volumes remain untouched; temporary `nexus-dev-check` verification stack stopped cleanly.
+- **Verification summary:**
+  - Backend: All 68 Pytest tests passed in 88.14 s against PostgreSQL 18 (`0014`) and TLS OpenBao (`nexus-dev-check`); Ruff lint and format checks passed across all 46 backend Python files.
+  - Frontend: TypeScript (`tsc --noEmit`), ESLint, Prettier (`npm run format:check` on clean matching tree), Vite production build (124.85 KB initial JS gzip measured over HTTP), and 10 Vitest unit tests (including `models_procurement.test.tsx`) passed cleanly.
+  - Browser: All 12 Playwright journeys across all 10 spec files (`authentication`, `classification-models-procurement`, `flexible-assets`, `inventory`, `licenses`, `startup`, 3 `people` journeys, `spreadsheets`, `workbook-import`, and `credentials` with OpenBao seal/restart via `browser-control.py`) passed in Microsoft Edge across two 6-test runs (29.9 s and 1.2 m) separated by auth rate-limit reset against `nexus-dev-check`.
+  - Performance: 100 / 1,000 / 10,000 synthetic assets measured in `nexus-dev-check` (`0014`) with p95 ≤ 44.89 ms (`assets` list), ≤ 61.25 ms (`category_id` parent subtree filter), ≤ 16.59 ms (`categories`), ≤ 16.30 ms (`asset-models` search), ≤ 15.69 ms (`procurements` search), and ≤ 73.31 ms (`POST /assets` registration) — all within budget.
+- **Accepted limitations:**
+  - V0.6.1 narrow 10,000-row concurrent confirmation read exception (150.7–155.2 ms p95 vs 150 ms).
+- **Remaining blockers:**
+  - Original `nexus` OpenBao TLS `cert.pem`/`key.pem` recovery awaits operator verification.
+  - Real company workbook import remains held pending source-owner approvals ([INVENTORY_RECONCILIATION.md](INVENTORY_RECONCILIATION.md)).
+- **Relevant documentation links:**
+  - [Status](STATUS.md) · [Backlog & Verification](BACKLOG.md) · [Architecture](ARCHITECTURE.md) · [Product](PRODUCT.md) · [Performance](PERFORMANCE.md) · [Security](SECURITY.md) · [Inventory Reconciliation](INVENTORY_RECONCILIATION.md) · [Workbook Import](WORKBOOK_IMPORT.md)
+- **Last updated date:** 2026-12-18

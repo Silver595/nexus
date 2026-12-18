@@ -7,6 +7,7 @@ from pydantic import SecretStr
 from sqlalchemy import create_engine, text
 
 from app.admin import bootstrap, recover
+from app.auth import store as auth_store
 from app.config import Settings, load_settings
 from app.main import create_app
 
@@ -172,7 +173,18 @@ def test_generic_failures_and_payload_protection(client, owner):
     )
 
 
-def test_persistent_rate_limit(client, owner):
+def test_persistent_rate_limit(client, monkeypatch):
+    minute = 0
+
+    def fixed_time(statement):
+        if "INSERT INTO auth_rate_limits" not in statement:
+            return text(statement)
+        # Keep the real PostgreSQL counter and advance only its test clock.
+        return text(
+            statement.replace("statement_timestamp()", "CAST(:test_now AS timestamptz)")
+        ).bindparams(test_now=f"2030-01-01 12:{minute:02d}:00+00")
+
+    monkeypatch.setattr(auth_store, "text", fixed_time)
     for _ in range(12):
         assert login(client, password="incorrect").status_code == 401
     with TestClient(
@@ -181,13 +193,7 @@ def test_persistent_rate_limit(client, owner):
         limited = login(restarted)
         assert limited.status_code == 429
         assert limited.headers["retry-after"] == "60"
-        with owner.begin() as connection:
-            connection.execute(
-                text("""
-                    UPDATE auth_rate_limits SET window_start = now() - interval '2 minutes'
-                    WHERE action = 'login'
-                """)
-            )
+        minute += 1
         assert login(restarted).status_code == 200
 
 

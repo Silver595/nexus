@@ -1,4 +1,5 @@
 from collections import Counter
+from contextlib import nullcontext
 from itertools import batched
 from uuid import UUID, uuid4
 
@@ -7,16 +8,19 @@ from psycopg.types.json import Jsonb
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import IntegrityError
 
+from app.assets import definitions
 from app.assets import store as assets
 from app.assets.api import CONFLICTS
 from app.assets.models import AssetCreate, AssetPatch, Page
+from app.licenses import spreadsheets as license_import
 from app.people import spreadsheets as people_import
 from app.people import store as people
 from app.people.models import PersonInput, PersonPatch
+from app.spreadsheets.extensions import apply_with_operations
 from app.spreadsheets.models import Confirm, ImportJob, ImportRow, Preview
 
 JOB = "target, id, filename, checksum, sheets, configuration, preview_token, status, counts, created_at, completed_at, expires_at"
-ROW = "source_row, category, asset_code, asset_id, version, changes, before, field, reason"
+ROW = "worksheet, source_row, category, asset_code, asset_id, version, changes, before, field, reason"
 LOCK_UPLOAD = 348459101
 LOCK_EXECUTE = 348459102
 
@@ -150,18 +154,25 @@ def history(connection, actor, query):
     )
 
 
-def preview_rows(connection, job, query, category):
+def preview_rows(connection, job, query, category, worksheet=None):
     if job.status == "expired":
         return Page[ImportRow](items=[], total=0, **query.model_dump())
     where = "import_id=:id" + (" AND category=:category" if category else "")
-    data = {"id": job.id, "category": category, **query.model_dump()}
+    if worksheet:
+        where += " AND worksheet=:worksheet"
+    data = {
+        "id": job.id,
+        "category": category,
+        "worksheet": worksheet,
+        **query.model_dump(),
+    }
     total = connection.execute(
         text(f"SELECT count(*) FROM asset_import_rows WHERE {where}"), data
     ).scalar_one()
     items = connection.execute(
         text(f"""
         SELECT {ROW} FROM asset_import_rows WHERE {where}
-        ORDER BY source_row LIMIT :limit OFFSET :offset
+        ORDER BY worksheet, source_row LIMIT :limit OFFSET :offset
     """),
         data,
     ).mappings()
@@ -175,7 +186,15 @@ def preview_rows(connection, job, query, category):
     )
 
 
-def update_preview(connection, id, definition: Preview, rows: list[ImportRow]):
+def update_preview(
+    connection,
+    id,
+    definition: Preview,
+    rows: list[ImportRow],
+    revisions=None,
+    worksheets=None,
+    versions=None,
+):
     connection.execute(
         text("DELETE FROM asset_import_rows WHERE import_id=:id"), {"id": id}
     )
@@ -184,14 +203,35 @@ def update_preview(connection, id, definition: Preview, rows: list[ImportRow]):
             text(f"""
             INSERT INTO asset_import_rows (import_id, {ROW})
             SELECT :id, {ROW} FROM jsonb_to_recordset(:rows) AS r(
-                source_row integer, category text, asset_code text, asset_id uuid, version integer,
+                worksheet text, source_row integer, category text, asset_code text, asset_id uuid, version integer,
                 changes jsonb, before jsonb, field text, reason text
             )
         """),
-            {"id": id, "rows": Jsonb([row.model_dump(mode="json") for row in batch])},
+            {
+                "id": id,
+                "rows": Jsonb(
+                    [
+                        row.model_dump(mode="json")
+                        | {"worksheet": row.worksheet or definition.worksheet}
+                        for row in batch
+                    ]
+                ),
+            },
         )
     counts = dict(Counter(row.category for row in rows))
     counts["total"] = len(rows)
+    configuration = definition.model_dump(mode="json")
+    if revisions is not None:
+        configuration["category_revisions"] = revisions
+    if versions is not None:
+        if versions.get("models"):
+            configuration["model_versions"] = versions["models"]
+        if versions.get("procurements"):
+            configuration["procurement_versions"] = versions["procurements"]
+    if worksheets is not None:
+        configuration["worksheets"] = [
+            sheet.model_dump(mode="json") for sheet in worksheets
+        ]
     job = (
         connection.execute(
             text(f"""
@@ -199,7 +239,7 @@ def update_preview(connection, id, definition: Preview, rows: list[ImportRow]):
         WHERE id=:id RETURNING {JOB}
     """),
             {
-                "configuration": Jsonb(definition.model_dump(mode="json")),
+                "configuration": Jsonb(configuration),
                 "token": uuid4(),
                 "counts": Jsonb(counts),
                 "id": id,
@@ -230,7 +270,11 @@ def discard(connection, row):
 
 
 def verify_versions(connection, rows, approve_updates, target):
-    table = "people" if target == "people" else "assets"
+    table = {
+        "people": "people",
+        "assets": "assets",
+        "licenses": "license_entitlements",
+    }[target]
     expected = {
         row["asset_id"]: row["version"]
         for row in rows
@@ -313,7 +357,7 @@ def execute(connection: Connection, actor: UUID, id: UUID, confirm: Confirm):
     rows = (
         connection.execute(
             text(f"""
-        SELECT {ROW} FROM asset_import_rows WHERE import_id=:id ORDER BY source_row
+        SELECT {ROW} FROM asset_import_rows WHERE import_id=:id ORDER BY worksheet, source_row
     """),
             {"id": id},
         )
@@ -321,6 +365,61 @@ def execute(connection: Connection, actor: UUID, id: UUID, confirm: Confirm):
         .all()
     )
     verify_versions(connection, rows, confirm.approve_updates, job["target"])
+    people_job = job["target"] == "people"
+    license_job = job["target"] == "licenses"
+    current, fields = {}, {}
+    if not people_job and not license_job:
+        revisions = job["configuration"].get("category_revisions")
+        current = (
+            definitions.lock_categories(connection, [UUID(key) for key in revisions])
+            if revisions
+            else {}
+        )
+        if revisions is None or revisions != {
+            str(key): row["definition_revision"] for key, row in current.items()
+        }:
+            raise assets.problem(
+                409,
+                "stale_preview",
+                "Category fields changed. Validate this import again before applying.",
+            )
+        fields = definitions.load_definitions(connection, list(current))
+        model_versions = job["configuration"].get("model_versions") or {}
+        if model_versions:
+            found_models = dict(
+                connection.execute(
+                    text(
+                        "SELECT id::text, version FROM asset_models WHERE id = ANY(:ids) AND archived_at IS NULL ORDER BY id FOR SHARE"
+                    ),
+                    {"ids": [UUID(key) for key in model_versions]},
+                )
+                .tuples()
+                .all()
+            )
+            if found_models != model_versions:
+                raise assets.problem(
+                    409,
+                    "stale_preview",
+                    "Referenced catalog models changed. Validate this import again before applying.",
+                )
+        proc_versions = job["configuration"].get("procurement_versions") or {}
+        if proc_versions:
+            found_procs = dict(
+                connection.execute(
+                    text(
+                        "SELECT id::text, version FROM procurements WHERE id = ANY(:ids) AND archived_at IS NULL ORDER BY id FOR SHARE"
+                    ),
+                    {"ids": [UUID(key) for key in proc_versions]},
+                )
+                .tuples()
+                .all()
+            )
+            if found_procs != proc_versions:
+                raise assets.problem(
+                    409,
+                    "stale_preview",
+                    "Referenced procurement records changed. Validate this import again before applying.",
+                )
     final = Counter(total=len(rows))
     failures = []
 
@@ -336,42 +435,81 @@ def execute(connection: Connection, actor: UUID, id: UUID, confirm: Confirm):
         failures.append(
             {
                 "number": row["source_row"],
+                "worksheet": row["worksheet"],
                 "status": "conflict",
                 "reason": message,
                 "id": id,
             }
         )
 
-    people_job = job["target"] == "people"
     schema = PersonInput if people_job else AssetCreate
 
-    def create_batch(payloads):
+    def create_batch(batch):
+        if license_job:
+            license_import.apply_batch(connection, batch, actor, id)
+            return
+        payloads = [schema.model_validate(row["changes"]) for row in batch]
         if people_job:
             people_import.create_import_people(connection, payloads)
         else:
-            assets.create_import_assets(connection, payloads, actor, id)
+            assets.create_import_assets(
+                connection, payloads, actor, id, current, fields
+            )
 
-    new = [row for row in rows if row["category"] == "new"]
-    for batch in batched(new, 250):
-        payloads = [schema.model_validate(row["changes"]) for row in batch]
-        try:
-            with connection.begin_nested():
-                create_batch(payloads)
-            final["created"] += len(batch)
-        except (IntegrityError, HTTPException) as error:
-            if confirm.mode == "strict":
-                failed(batch[0], error)
-            for row, payload in zip(batch, payloads, strict=True):
-                try:
-                    with connection.begin_nested():
-                        create_batch([payload])
-                    final["created"] += 1
-                except (IntegrityError, HTTPException) as row_error:
-                    failed(row, row_error)
+    def special(row):
+        return (
+            not people_job
+            and not license_job
+            and any(
+                key in (row["changes"] or {})
+                for key in ("assignment", "quantity_record", "procurement_create")
+            )
+        )
+
+    new = [row for row in rows if row["category"] == "new" and not special(row)]
+    strict = confirm.mode == "strict"
+
+    def write_batches(entries, action, save):
+        for batch in batched(entries, 1000 if strict else 250):
+            try:
+                with nullcontext() if strict else connection.begin_nested():
+                    save(batch)
+                final[action] += len(batch)
+            except (IntegrityError, HTTPException) as error:
+                if strict:
+                    failed(batch[0], error)
+                for row in batch:
+                    try:
+                        with connection.begin_nested():
+                            save([row])
+                        final[action] += 1
+                    except (IntegrityError, HTTPException) as row_error:
+                        failed(row, row_error)
+
+    write_batches(new, "created", create_batch)
+    if license_job and confirm.approve_updates:
+        write_batches(
+            (row for row in rows if row["category"] == "update"),
+            "updated",
+            lambda batch: license_import.apply_batch(
+                connection, batch, actor, id, update=True
+            ),
+        )
 
     for row in rows:
         category = row["category"]
-        if category == "update" and confirm.approve_updates:
+        if special(row) and (
+            category == "new" or category == "update" and confirm.approve_updates
+        ):
+            try:
+                with connection.begin_nested():
+                    apply_with_operations(connection, row, actor, id)
+                final["created" if category == "new" else "updated"] += 1
+            except (IntegrityError, HTTPException) as error:
+                failed(row, error)
+        elif category == "update" and confirm.approve_updates:
+            if license_job:
+                continue
             try:
                 with connection.begin_nested():
                     changes = row["changes"] | {"version": row["version"]}
@@ -398,6 +536,7 @@ def execute(connection: Connection, actor: UUID, id: UUID, confirm: Confirm):
             failures.append(
                 {
                     "number": row["source_row"],
+                    "worksheet": row["worksheet"],
                     "status": "skipped",
                     "reason": "Existing record update was not approved.",
                     "id": id,
@@ -412,9 +551,32 @@ def execute(connection: Connection, actor: UUID, id: UUID, confirm: Confirm):
         connection.execute(
             text("""
             UPDATE asset_import_rows SET category=:status, field=:field, reason=:reason
-            WHERE import_id=:id AND source_row=:number
+            WHERE import_id=:id AND worksheet=:worksheet AND source_row=:number
         """),
-            [dict(row, field="person" if people_job else "asset") for row in failures],
+            [
+                dict(
+                    row,
+                    field={
+                        "people": "person",
+                        "assets": "asset",
+                        "licenses": "reference",
+                    }[job["target"]],
+                )
+                for row in failures
+            ],
+        )
+    if final["created"]:
+        table, code = {
+            "assets": ("assets", "asset_code"),
+            "people": ("people", "person_code"),
+            "licenses": ("license_entitlements", "reference"),
+        }[job["target"]]
+        connection.execute(
+            text(f"""
+            UPDATE asset_import_rows r SET asset_id=a.id, changes=NULL, before=NULL, version=NULL FROM {table} a
+            WHERE r.import_id=:id AND r.category='new' AND lower(a.{code})=lower(r.asset_code)
+        """),
+            {"id": id},
         )
     connection.execute(
         text("""
@@ -430,6 +592,11 @@ def execute(connection: Connection, actor: UUID, id: UUID, confirm: Confirm):
     # Only retain the effective mapping, settings and final row outcomes after applying.
     configuration.pop("match_codes", None)
     configuration.pop("skip_rows", None)
+    configuration.pop("employee_aliases", None)
+    for sheet in configuration.get("worksheets") or []:
+        sheet.pop("match_codes", None)
+        sheet.pop("skip_rows", None)
+        sheet.pop("employee_aliases", None)
     result = (
         connection.execute(
             text(f"""

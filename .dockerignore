@@ -12,4 +12,5 @@
 **/*.dump
 
 .nexus-vault/
+.nexus-dev/
 **/*.snap

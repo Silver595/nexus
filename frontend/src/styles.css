@@ -356,6 +356,11 @@ button:not(:disabled) {
   gap: 12px 20px;
 }
 
+.field-grid > *,
+.detail-grid > * {
+  min-width: 0;
+}
+
 .wide-field {
   grid-column: 1 / -1;
 }
@@ -558,6 +563,92 @@ button:not(:disabled) {
   display: grid;
   gap: 8px;
   align-content: start;
+  min-width: 0;
+  width: 100%;
+}
+
+.selector select,
+.selector input {
+  width: 100%;
+  min-width: 0;
+}
+
+.asset-selector {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+  width: 100%;
+}
+
+.asset-combobox {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.asset-combobox input {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.asset-selected {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  font-size: 13px;
+}
+
+.asset-listbox {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 18rem;
+  overflow-y: auto;
+  border: 1px solid var(--color-focus);
+  background: var(--color-canvas);
+}
+
+.asset-option {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border);
+  cursor: pointer;
+}
+
+.asset-option:last-child {
+  border-bottom: 0;
+}
+
+.asset-option.active,
+.asset-option:hover:not(.ineligible) {
+  background: var(--color-surface);
+}
+
+.asset-option.selected {
+  background: var(--color-sage);
+}
+
+.asset-option.transfer {
+  background: var(--color-amber);
+}
+
+.asset-option.ineligible {
+  color: var(--color-text);
+  background: var(--color-canvas);
+  opacity: 0.78;
+  cursor: not-allowed;
+}
+
+.asset-option-title {
+  font-size: 13px;
+}
+
+.asset-option-meta,
+.asset-option-reason {
+  font-size: 12px;
+  margin-top: 2px;
 }
 
 .people-export {
@@ -571,4 +662,30 @@ button:not(:disabled) {
 
 .allocation-table time {
   white-space: nowrap;
+}
+
+.category-tree-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tree-toggle {
+  min-height: 26px;
+  padding: 0 8px;
+}
+
+.inline-subform {
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  display: grid;
+  gap: 12px;
+}
+
+.inline-subform h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
 }

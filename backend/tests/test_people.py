@@ -547,3 +547,106 @@ def test_transfer_and_activity_failure_are_atomic(client, owner):
                     "DROP TRIGGER test_transfer_failure ON asset_activity; DROP FUNCTION test_transfer_failure()"
                 )
             )
+
+
+def test_initial_allocation_unassigned_in_use_and_connected_views(client):
+    site = reference(client, "locations", "Main Campus")
+    room = reference(client, "locations", "Lab 1", parent_id=site["id"])
+    holder = create(client, code="EMP-01").json()
+    inactive = create(client, code="EMP-02", status="inactive").json()
+    group = category(client, "Workstation")
+    stock_group = category(client, "Cables", tracking_mode="quantity")
+
+    # Reject invalid initial allocation atomically (no asset left behind)
+    assert (
+        register(
+            client,
+            group["id"],
+            code="ATOM-FAIL-1",
+            status="maintenance",
+            initial_allocation={"person_id": holder["id"], "assigned_at": DAY},
+        ).status_code
+        == 422
+    )
+    assert (
+        register(
+            client,
+            group["id"],
+            code="ATOM-FAIL-2",
+            initial_allocation={"person_id": inactive["id"], "assigned_at": DAY},
+        ).status_code
+        == 409
+    )
+    assert (
+        register(
+            client,
+            stock_group["id"],
+            code="ATOM-FAIL-3",
+            stock_key="CABLE-1",
+            stock_location_id=room["id"],
+            initial_allocation={"person_id": holder["id"], "assigned_at": DAY},
+        ).status_code
+        == 422
+    )
+    assert client.get(f"{API}/assets?q=ATOM-FAIL").json()["total"] == 0
+
+    # Atomic asset creation with physical location and initial employee allocation
+    assigned = register(
+        client,
+        group["id"],
+        code="REG-ALLOC-01",
+        condition="good",
+        inventory_location_id=room["id"],
+        initial_allocation={
+            "person_id": holder["id"],
+            "assigned_at": DAY,
+            "expected_return_at": "2026-01-15",
+            "notes": "Issued on registration",
+        },
+    )
+    assert assigned.status_code == 201, assigned.text
+    created = assigned.json()
+    assert created["status"] == "in_use"
+    assert created["version"] == 2
+    assert created["location_name"] == "Main Campus / Lab 1"
+    assert created["holder_id"] == holder["id"]
+    assert created["holder_name"] == holder["full_name"]
+    assert created["allocation_id"] is not None
+    events = client.get(f"{API}/assets/{created['id']}/activity").json()["items"]
+    assert [event["action"] for event in events] == ["assigned", "created"]
+
+    # Unassigned in_use asset (shared / UT-EL-CPU-001 scenario)
+    shared = register(
+        client,
+        group["id"],
+        code="UT-EL-CPU-001",
+        status="in_use",
+        condition="good",
+        inventory_location_id=room["id"],
+    )
+    assert shared.status_code == 201, shared.text
+    shared_item = shared.json()
+    assert shared_item["status"] == "in_use"
+    assert shared_item["holder_id"] is None
+
+    # Asset search returns connected holder and location metadata
+    listed = client.get(f"{API}/assets", params={"q": "UT-EL-CPU-001"}).json()
+    assert listed["total"] == 1
+    assert listed["items"][0]["status"] == "in_use"
+    assert listed["items"][0]["holder_id"] is None
+    assert listed["items"][0]["location_name"] == "Main Campus / Lab 1"
+
+    # Assigning an unassigned in_use asset succeeds
+    move = client.post(f"{API}/allocations", json=movement(shared_item, person=holder))
+    assert move.status_code == 200, move.text
+    after = client.get(f"{API}/assets/{shared_item['id']}").json()
+    assert after["holder_id"] == holder["id"] and after["status"] == "in_use"
+
+    # Ineligible status remains rejected
+    disposed = register(client, group["id"], code="DISP-01", status="disposed").json()
+    assert (
+        client.post(
+            f"{API}/allocations", json=movement(disposed, person=holder)
+        ).status_code
+        == 409
+    )

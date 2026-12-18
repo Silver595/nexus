@@ -1,11 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { expect, test } from "playwright/test";
 import type { Page } from "playwright/test";
-import { credentials, submitLogin } from "./auth-fixture";
-
-const backend = fileURLToPath(new URL("../../backend/", import.meta.url));
+import { credentials, runBackendPython, submitLogin } from "./auth-fixture";
 
 async function audit(page: Page) {
   if (!process.env.NEXUS_E2E_AXE) return;
@@ -62,14 +59,8 @@ test("imports a worksheet, approves an update, exports, reports errors and survi
   const templatePath = await (await template).path();
   expect(readFileSync(templatePath).subarray(0, 2).toString()).toBe("PK");
 
-  const workbook = execFileSync(
-    "uv",
-    [
-      "run",
-      "--locked",
-      "python",
-      "-c",
-      `
+  const workbook = runBackendPython(
+    `
 import io, sys
 from openpyxl import Workbook
 book = Workbook()
@@ -85,10 +76,7 @@ out = io.BytesIO()
 book.save(out)
 sys.stdout.buffer.write(out.getvalue())
 `,
-      code,
-      category,
-    ],
-    { cwd: backend },
+    [code, category],
   );
   await page.getByLabel("Spreadsheet", { exact: true }).setInputFiles({
     name: `inventory-${unique}.xlsx`,
@@ -209,14 +197,8 @@ sys.stdout.buffer.write(out.getvalue())
   const exportEvent = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download export" }).click();
   const exportPath = await (await exportEvent).path();
-  execFileSync(
-    "uv",
-    [
-      "run",
-      "--locked",
-      "python",
-      "-c",
-      `
+  runBackendPython(
+    `
 import sys
 from openpyxl import load_workbook
 with open(sys.argv[1], "rb") as file:
@@ -229,10 +211,7 @@ with open(sys.argv[1], "rb") as file:
     assert row["Serial number 1"] == "000047"
     assert row["Spec: RAM (GB)"] == 32
 `,
-      exportPath,
-      code,
-    ],
-    { cwd: backend },
+    [exportPath, code],
   );
   await page.getByRole("link", { name: "Back to assets" }).click();
   await page.getByRole("link", { name: "Import", exact: true }).click();

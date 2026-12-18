@@ -38,6 +38,12 @@ export function Transfers({ target = "assets" }: { target?: ImportTarget }) {
         Upload an XLSX workbook or UTF-8 CSV to register {target} or review
         changes to existing records.
       </p>
+      {target === "licenses" && (
+        <p>
+          Upload only current license metadata. Remove historical snapshots,
+          license keys and activation secrets before uploading.
+        </p>
+      )}
       <div className="form-actions">
         {(["xlsx", "csv"] as const).map((format) => (
           <button
@@ -217,6 +223,7 @@ export function AssetExport() {
         onSubmit={(event) => {
           event.preventDefault();
           const format = new FormData(event.currentTarget).get("format");
+          const layout = new FormData(event.currentTarget).get("layout");
           const filters = Object.fromEntries(
             new URLSearchParams(state?.filters),
           );
@@ -227,6 +234,7 @@ export function AssetExport() {
             scope,
             filters,
             asset_ids: selection,
+            layout,
           });
         }}
       >
@@ -253,6 +261,18 @@ export function AssetExport() {
             <option value="csv">CSV</option>
           </select>
         </label>
+        <label>
+          Export layout
+          <select name="layout" defaultValue="roundtrip">
+            <option value="roundtrip">Import-compatible workbook</option>
+            <option value="inventory">Inventory report</option>
+            <option value="legacy">Legacy template layout</option>
+          </select>
+        </label>
+        <p>
+          Exports include inventory values. Database and vault backups preserve
+          history and secrets.
+        </p>
         {scope === "filtered" && (
           <p>Exports every matching asset across all pages.</p>
         )}

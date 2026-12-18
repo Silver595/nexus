@@ -3,9 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { label, useCategories, useInventory } from "../assets/api";
 import type { Page } from "../assets/api";
+import { licenseFields } from "../licenses/model";
 import { fields, peopleFields, useDownload, useTask } from "./api";
-import type { Definition, Job, Result, Sheet } from "./api";
+import type { Definition, ImportTarget, Job, Result, Sheet } from "./api";
 import { Pager } from "./Pager";
+import { WorkbookSettings } from "./WorkbookSettings";
 
 type WorkingDraft = {
   definition: Definition;
@@ -14,7 +16,77 @@ type WorkingDraft = {
   header: number;
   stage: string;
   dirty: boolean;
+  selected: string[];
+  worksheetDrafts: Record<string, Definition>;
 };
+
+function emptyDefinition(
+  target: ImportTarget,
+  worksheet: string,
+  header_row: number,
+): Definition {
+  return {
+    target,
+    worksheet,
+    header_row,
+    mapping: {},
+    default_category: null,
+    category_aliases: {},
+    skip_rows: [],
+    match_codes: {},
+    nexus_csv: false,
+  };
+}
+
+function editableDefinition(
+  definition: Job["configuration"],
+): Definition | undefined {
+  if (!definition) return undefined;
+  const {
+    target,
+    worksheet,
+    header_row,
+    mapping,
+    default_category,
+    category_aliases,
+    skip_rows,
+    match_codes,
+    nexus_csv,
+    use_cached_values,
+    exclude_columns,
+    location_aliases,
+    employee_aliases,
+    model_aliases,
+    vendor_aliases,
+    approve_new_procurements,
+    stock_mode,
+    apply_assignments,
+    preset_id,
+    preset_revision,
+  } = definition;
+  return {
+    target,
+    worksheet,
+    header_row,
+    mapping,
+    default_category,
+    category_aliases,
+    skip_rows,
+    match_codes,
+    nexus_csv,
+    use_cached_values,
+    exclude_columns,
+    location_aliases,
+    employee_aliases,
+    model_aliases,
+    vendor_aliases,
+    approve_new_procurements,
+    stock_mode,
+    apply_assignments,
+    preset_id,
+    preset_revision,
+  };
+}
 
 const resultNames = {
   new: "New asset",
@@ -30,8 +102,25 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
   const queries = useQueryClient();
   const target = job.target ?? "assets";
   const people = target === "people";
-  const options = people ? peopleFields : fields;
-  const categories = useCategories(!people);
+  const assets = target === "assets";
+  const categories = useCategories(assets);
+  const options = people
+    ? peopleFields
+    : target === "licenses"
+      ? licenseFields
+      : {
+          ...fields,
+          ...Object.fromEntries(
+            categories.data?.flatMap((category) =>
+              category.fields
+                .filter((field) => !field.retired_at)
+                .map((field) => [
+                  `field.${field.key}`,
+                  `Custom: ${field.label} (${field.key})`,
+                ]),
+            ) ?? [],
+          ),
+        };
   const savedDraft = queries.getQueryData<WorkingDraft>([
     "inventory",
     "import-drafts",
@@ -57,20 +146,25 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
   const [alias, setAlias] = useState("");
   const [aliasCategory, setAliasCategory] = useState("");
   const [dirty, setDirty] = useState(savedDraft?.dirty ?? false);
+  const [selected, setSelected] = useState(
+    savedDraft?.selected ??
+      job.configuration?.worksheets?.map((item) => item.worksheet) ??
+      (job.sheets.length === 1 ? [sheetName] : []),
+  );
+  const [worksheetDrafts, setWorksheetDrafts] = useState(
+    savedDraft?.worksheetDrafts ??
+      Object.fromEntries(
+        job.configuration?.worksheets?.map((item) => [item.worksheet, item]) ??
+          [],
+      ),
+  );
+  const [resultWorksheet, setResultWorksheet] = useState("");
   const [definition, setDefinition] = useState<Definition>(
     () =>
       savedDraft?.definition ??
-      job.configuration ?? {
-        target,
-        worksheet: sheetName,
-        header_row: header,
-        mapping: {},
-        default_category: null,
-        category_aliases: {},
-        skip_rows: [],
-        match_codes: {},
-        nexus_csv: false,
-      },
+      job.configuration?.worksheets?.[0] ??
+      editableDefinition(job.configuration) ??
+      emptyDefinition(target, sheetName, header),
   );
   const [resultCategory, setResultCategory] = useState("");
   const [offset, setOffset] = useState(0);
@@ -89,6 +183,8 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
         header,
         stage,
         dirty,
+        selected,
+        worksheetDrafts,
       });
     }
   }, [
@@ -101,6 +197,8 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
     sheet,
     sheetName,
     stage,
+    selected,
+    worksheetDrafts,
   ]);
 
   useEffect(() => {
@@ -125,6 +223,7 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
       job.preview_token,
       job.status,
       resultCategory,
+      resultWorksheet,
       offset,
     ],
     enabled: showingReview && (job.status === "ready" || complete),
@@ -135,6 +234,7 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
           limit: String(limit),
           offset: String(offset),
           ...(resultCategory ? { category: resultCategory } : {}),
+          ...(resultWorksheet ? { worksheet: resultWorksheet } : {}),
         })}`,
         { signal },
       ),
@@ -146,8 +246,23 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
   const totalReady =
     (job.counts.new ?? 0) + (approve ? (job.counts.update ?? 0) : 0);
 
-  function change(patch: Partial<Definition>) {
-    setDefinition((previous) => ({ ...previous, ...patch }));
+  function getDefinition(worksheet: string) {
+    return worksheet === definition.worksheet
+      ? definition
+      : worksheetDrafts[worksheet];
+  }
+
+  function change(
+    patch: Partial<Definition>,
+    worksheet = definition.worksheet,
+  ) {
+    if (worksheet === definition.worksheet)
+      setDefinition((previous) => ({ ...previous, ...patch }));
+    else
+      setWorksheetDrafts((previous) => ({
+        ...previous,
+        [worksheet]: { ...previous[worksheet], ...patch },
+      }));
     setDirty(true);
   }
 
@@ -163,36 +278,65 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
         method: "POST",
         body: selection,
       });
+      if (
+        assets &&
+        result.columns.some(
+          (column) =>
+            column.suggestion?.startsWith("field.") &&
+            !(column.suggestion in options),
+        )
+      ) {
+        await categories.refetch();
+      }
       const stored = drafts.current.get(`${sheetName}:${header}`);
+      const saved = getDefinition(sheetName);
       const mapping =
         stored ??
-        (definition.worksheet === sheetName &&
-        definition.header_row === header &&
-        Object.keys(definition.mapping).length
-          ? definition.mapping
+        (saved?.header_row === header && Object.keys(saved.mapping).length
+          ? saved.mapping
           : Object.fromEntries(
               result.columns.flatMap((column) =>
                 column.suggestion ? [[column.position, column.suggestion]] : [],
               ),
             ));
-      const changedSelection =
-        selection.worksheet !== definition.worksheet ||
-        selection.header_row !== definition.header_row;
-      change({
+      if (definition.worksheet !== sheetName)
+        setWorksheetDrafts((previous) => ({
+          ...previous,
+          [definition.worksheet]: definition,
+        }));
+      setDefinition({
+        ...(saved?.header_row === header
+          ? saved
+          : emptyDefinition(target, sheetName, header)),
         ...selection,
         mapping,
-        ...(changedSelection ? { skip_rows: [], match_codes: {} } : {}),
       });
+      setDirty(true);
+      if (assets)
+        setSelected((previous) => (previous.length ? previous : [sheetName]));
       setSheet(result);
     });
   }
 
   function validate() {
     void task.run("Validating rows against inventory…", async () => {
-      const value = await request<Job>(`/imports/${job.id}/preview`, {
-        method: "POST",
-        body: definition,
-      });
+      const worksheets = assets ? selected.map(getDefinition) : [];
+      if (
+        assets &&
+        (!worksheets.length ||
+          worksheets.some((item) => !item || !Object.keys(item.mapping).length))
+      ) {
+        throw new Error(
+          "Read and map columns for every selected worksheet, or exclude it.",
+        );
+      }
+      const value = await request<Job>(
+        `/imports/${job.id}/${assets ? "workbook-preview" : "preview"}`,
+        {
+          method: "POST",
+          body: assets ? { worksheets } : definition,
+        },
+      );
       record(value);
       setOffset(0);
       setResultCategory("");
@@ -322,10 +466,35 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
               Read columns
             </button>
           </form>
+          {assets && job.sheets.length > 1 && (
+            <details open>
+              <summary>Worksheets included in this import</summary>
+              {job.sheets.map((item) => (
+                <label className="check-control" key={item.name}>
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(item.name)}
+                    disabled={item.empty || !!task.pending}
+                    onChange={(event) => {
+                      setSelected((previous) =>
+                        event.target.checked
+                          ? [...previous, item.name]
+                          : previous.filter((name) => name !== item.name),
+                      );
+                      setDirty(true);
+                    }}
+                  />
+                  {item.name}
+                  {item.empty ? " (empty)" : ""}
+                  {getDefinition(item.name) && " (mapping started)"}
+                </label>
+              ))}
+            </details>
+          )}
           {sheet && !staleSelection && (
             <>
-              <section className="detail-section">
-                <h2>Worksheet sample</h2>
+              <details className="detail-section">
+                <summary>Worksheet sample</summary>
                 {sheet.sample.length ? (
                   <div
                     className="table-scroll"
@@ -359,12 +528,12 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                 ) : (
                   <p>No data rows follow this header.</p>
                 )}
-              </section>
+              </details>
               <section className="detail-section">
                 <h2>Column mapping</h2>
                 <p>
-                  Review the suggested matches. Columns set to Ignore will be
-                  left out.
+                  Review suggested matches and explicitly ignore columns you do
+                  not want to import.
                 </p>
                 <fieldset className="transfer-fields" disabled={!!task.pending}>
                   <legend className="visually-hidden">Column mapping</legend>
@@ -379,6 +548,7 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                         <tr>
                           <th scope="col">Source column</th>
                           <th scope="col">Asset field</th>
+                          {assets && <th scope="col">Mapping status</th>}
                         </tr>
                       </thead>
                       <tbody>
@@ -392,11 +562,19 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                               <select
                                 aria-label={`Map column ${column.position}`}
                                 value={
-                                  definition.mapping[column.position] ?? ""
+                                  definition.mapping[column.position] ??
+                                  (definition.exclude_columns?.includes(
+                                    column.position,
+                                  )
+                                    ? "__exclude"
+                                    : "")
                                 }
                                 onChange={(event) => {
                                   const mapping = { ...definition.mapping };
-                                  if (event.target.value)
+                                  if (
+                                    event.target.value &&
+                                    event.target.value !== "__exclude"
+                                  )
                                     mapping[column.position] =
                                       event.target.value;
                                   else delete mapping[column.position];
@@ -404,10 +582,27 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                                     `${sheetName}:${header}`,
                                     mapping,
                                   );
-                                  change({ mapping });
+                                  const excluded = (
+                                    definition.exclude_columns ?? []
+                                  ).filter(
+                                    (value) => value !== column.position,
+                                  );
+                                  if (event.target.value === "__exclude")
+                                    excluded.push(column.position);
+                                  change({
+                                    mapping,
+                                    exclude_columns: excluded,
+                                    preset_id: null,
+                                    preset_revision: null,
+                                  });
                                 }}
                               >
-                                <option value="">Ignore</option>
+                                <option value="">
+                                  {assets ? "Choose a field" : "Ignore"}
+                                </option>
+                                {assets && (
+                                  <option value="__exclude">Ignore</option>
+                                )}
                                 {Object.entries(options).map(([key, value]) => (
                                   <option key={key} value={key}>
                                     {value}
@@ -415,13 +610,24 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                                 ))}
                               </select>
                             </td>
+                            {assets && (
+                              <td>
+                                {definition.mapping[column.position]
+                                  ? "Mapped"
+                                  : definition.exclude_columns?.includes(
+                                        column.position,
+                                      )
+                                    ? "Excluded"
+                                    : "Review"}
+                              </td>
+                            )}
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
                   <div className="inventory-form transfer-form">
-                    {!people && (
+                    {assets && (
                       <>
                         <label>
                           Default category for new rows with no category
@@ -436,7 +642,7 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                             <option value="">No default category</option>
                             {categories.data?.map((category) => (
                               <option key={category.id} value={category.id}>
-                                {category.name}
+                                {category.path || category.name}
                               </option>
                             ))}
                           </select>
@@ -479,7 +685,7 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                                 <option value="">Choose a category</option>
                                 {categories.data?.map((category) => (
                                   <option key={category.id} value={category.id}>
-                                    {category.name}
+                                    {category.path || category.name}
                                   </option>
                                 ))}
                               </select>
@@ -533,6 +739,28 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                         location paths. Blank cells preserve existing values.
                       </p>
                     )}
+                    {assets && !csv && (
+                      <label className="check-control">
+                        <input
+                          type="checkbox"
+                          checked={definition.use_cached_values ?? false}
+                          onChange={(event) =>
+                            change({ use_cached_values: event.target.checked })
+                          }
+                        />
+                        Use saved XLSX formula values, where present
+                      </label>
+                    )}
+                    {assets && (
+                      <WorkbookSettings
+                        key={`${definition.worksheet}:${definition.header_row}`}
+                        jobId={job.id}
+                        sheet={sheet}
+                        definition={definition}
+                        change={change}
+                        categories={categories.data ?? []}
+                      />
+                    )}
                     {csv && (
                       <label className="check-control">
                         <input
@@ -565,8 +793,11 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
         <>
           {job.configuration && (
             <p>
-              Worksheet {job.configuration.worksheet}, header row{" "}
-              {job.configuration.header_row}
+              {(job.configuration.worksheets ?? [job.configuration])
+                .map(
+                  (item) => `${item.worksheet} (header row ${item.header_row})`,
+                )
+                .join(", ")}
             </p>
           )}
           <dl className="detail-grid count-grid">
@@ -601,6 +832,24 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
             ))}
           </dl>
           <div className="inventory-toolbar review-toolbar">
+            {!!job.configuration?.worksheets &&
+              job.configuration.worksheets.length > 1 && (
+                <label>
+                  Source worksheet
+                  <select
+                    value={resultWorksheet}
+                    onChange={(event) => {
+                      setResultWorksheet(event.target.value);
+                      setOffset(0);
+                    }}
+                  >
+                    <option value="">All selected worksheets</option>
+                    {job.configuration.worksheets.map((item) => (
+                      <option key={item.worksheet}>{item.worksheet}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
             <label>
               Show rows
               <select
@@ -678,9 +927,13 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                   <table>
                     <thead>
                       <tr>
-                        <th scope="col">Row</th>
+                        <th scope="col">Worksheet and row</th>
                         <th scope="col">
-                          {people ? "Person code" : "Asset code"}
+                          {people
+                            ? "Person code"
+                            : assets
+                              ? "Asset code"
+                              : "Entitlement reference"}
                         </th>
                         <th scope="col">Result</th>
                         <th scope="col">Review</th>
@@ -688,90 +941,107 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {results.data.items.map((row) => (
-                        <tr key={row.source_row}>
-                          <td>{row.source_row}</td>
-                          <td>{row.asset_code ?? "—"}</td>
-                          <td>
-                            {complete && row.category === "new"
-                              ? "Created"
-                              : complete && row.category === "update"
-                                ? "Updated"
-                                : people && row.category === "new"
-                                  ? "New person"
-                                  : resultNames[row.category]}
-                          </td>
-                          <td>
-                            {row.reason && (
-                              <p>
-                                {row.field
-                                  ? `${options[row.field] ?? label(row.field)}: `
-                                  : ""}
-                                {row.reason}
-                              </p>
-                            )}
-                            {row.changes && (
-                              <ChangeDetails
-                                row={row}
-                                categories={categoriesById}
-                                people={people}
-                              />
-                            )}
-                            {!complete &&
-                              !people &&
-                              ["new", "invalid", "conflict"].includes(
-                                row.category,
-                              ) && (
-                                <label className="manual-match">
-                                  Match by existing asset code
-                                  <input
-                                    maxLength={64}
-                                    aria-label={`Match row ${row.source_row} by existing asset code`}
-                                    disabled={!!task.pending}
-                                    value={
-                                      definition.match_codes[row.source_row] ??
-                                      ""
-                                    }
-                                    onChange={(event) => {
-                                      const match_codes = {
-                                        ...definition.match_codes,
-                                      };
-                                      if (event.target.value)
-                                        match_codes[row.source_row] =
-                                          event.target.value;
-                                      else delete match_codes[row.source_row];
-                                      change({ match_codes });
-                                    }}
-                                  />
-                                </label>
-                              )}
-                          </td>
-                          {!complete && (
+                      {results.data.items.map((row) => {
+                        const rowDefinition =
+                          getDefinition(row.worksheet) ?? definition;
+                        return (
+                          <tr key={`${row.worksheet}:${row.source_row}`}>
                             <td>
-                              <input
-                                type="checkbox"
-                                aria-label={`Skip row ${row.source_row}`}
-                                disabled={!!task.pending}
-                                checked={definition.skip_rows.includes(
-                                  row.source_row,
-                                )}
-                                onChange={(event) =>
-                                  change({
-                                    skip_rows: event.target.checked
-                                      ? [
-                                          ...definition.skip_rows,
-                                          row.source_row,
-                                        ]
-                                      : definition.skip_rows.filter(
-                                          (number) => number !== row.source_row,
-                                        ),
-                                  })
-                                }
-                              />
+                              {row.worksheet} · {row.source_row}
                             </td>
-                          )}
-                        </tr>
-                      ))}
+                            <td>{row.asset_code ?? "—"}</td>
+                            <td>
+                              {complete && row.category === "new"
+                                ? "Created"
+                                : complete && row.category === "update"
+                                  ? "Updated"
+                                  : people && row.category === "new"
+                                    ? "New person"
+                                    : target === "licenses" &&
+                                        row.category === "new"
+                                      ? "New entitlement"
+                                      : resultNames[row.category]}
+                            </td>
+                            <td>
+                              {row.reason && (
+                                <p>
+                                  {row.field
+                                    ? `${options[row.field] ?? label(row.field)}: `
+                                    : ""}
+                                  {row.reason}
+                                </p>
+                              )}
+                              {row.changes && (
+                                <ChangeDetails
+                                  row={row}
+                                  categories={categoriesById}
+                                  target={target}
+                                />
+                              )}
+                              {!complete &&
+                                assets &&
+                                ["new", "invalid", "conflict"].includes(
+                                  row.category,
+                                ) && (
+                                  <label className="manual-match">
+                                    Match by existing asset code
+                                    <input
+                                      maxLength={64}
+                                      aria-label={`Match row ${row.source_row} by existing asset code`}
+                                      disabled={!!task.pending}
+                                      value={
+                                        rowDefinition.match_codes[
+                                          row.source_row
+                                        ] ?? ""
+                                      }
+                                      onChange={(event) => {
+                                        const match_codes = {
+                                          ...rowDefinition.match_codes,
+                                        };
+                                        if (event.target.value)
+                                          match_codes[row.source_row] =
+                                            event.target.value;
+                                        else delete match_codes[row.source_row];
+                                        change(
+                                          { match_codes },
+                                          rowDefinition.worksheet,
+                                        );
+                                      }}
+                                    />
+                                  </label>
+                                )}
+                            </td>
+                            {!complete && (
+                              <td>
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Skip row ${row.source_row}`}
+                                  disabled={!!task.pending}
+                                  checked={rowDefinition.skip_rows.includes(
+                                    row.source_row,
+                                  )}
+                                  onChange={(event) =>
+                                    change(
+                                      {
+                                        skip_rows: event.target.checked
+                                          ? [
+                                              ...rowDefinition.skip_rows,
+                                              row.source_row,
+                                            ]
+                                          : rowDefinition.skip_rows.filter(
+                                              (number) =>
+                                                number !== row.source_row,
+                                            ),
+                                      },
+                                      rowDefinition.worksheet,
+                                    )
+                                  }
+                                />
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -794,6 +1064,7 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                 execute();
               }}
             >
+              <h2>Confirm import</h2>
               <label>
                 Import mode
                 <select
@@ -819,7 +1090,7 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
                     onChange={(event) => setApprove(event.target.checked)}
                   />
                   Approve {job.counts.update} existing{" "}
-                  {people ? "person" : "asset"} updates
+                  {people ? "person" : assets ? "asset" : "entitlement"} updates
                 </label>
               )}
               <div>
@@ -834,7 +1105,11 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
           {complete && (
             <p>
               <Link to={`/${target}`}>
-                {people ? "View people directory" : "View asset inventory"}
+                {people
+                  ? "View people directory"
+                  : assets
+                    ? "View asset inventory"
+                    : "View licenses"}
               </Link>
             </p>
           )}
@@ -847,12 +1122,13 @@ export function ImportFlow({ job, reload }: { job: Job; reload: () => void }) {
 function ChangeDetails({
   row,
   categories,
-  people,
+  target,
 }: {
   row: Result;
-  people: boolean;
+  target: ImportTarget;
   categories: Map<string, string>;
 }) {
+  const people = target === "people";
   const labels = people
     ? ({
         ...peopleFields,
@@ -860,7 +1136,9 @@ function ChangeDetails({
         designation_id: "Designation",
         location_id: "Location",
       } as Record<string, string>)
-    : fields;
+    : target === "licenses"
+      ? { ...licenseFields, product: "Software product" }
+      : fields;
   const display = (key: string, value: unknown) => {
     if (value === null || value === undefined) return "—";
     if (key === "category_id")
@@ -874,6 +1152,18 @@ function ChangeDetails({
           )
           .join("\n") || "—"
       );
+    if (typeof value === "object" && key === "stock_movement") {
+      const movement = value as { after: number; delta: number };
+      return `${movement.after} on hand (${movement.delta > 0 ? "+" : ""}${movement.delta})`;
+    }
+    if (typeof value === "object" && key === "assignment") {
+      const assignment = value as {
+        action: string;
+        employee_code: string;
+        date: string;
+      };
+      return `${label(assignment.action)} ${assignment.employee_code} · ${assignment.date}`;
+    }
     if (typeof value === "object")
       return (
         Object.entries(value)
@@ -889,12 +1179,17 @@ function ChangeDetails({
           ? "Before and after"
           : people
             ? "Proposed person"
-            : "Proposed asset"}
+            : target === "licenses"
+              ? "Proposed entitlement"
+              : "Proposed asset"}
       </summary>
       <dl className="change-grid">
         {Object.entries(row.changes ?? {})
-          .filter(([key, value]) =>
-            row.before ? !people || key in row.before : value !== null,
+          .filter(
+            ([key, value]) =>
+              key !== "quantity_record" &&
+              !["product_id", "product_revision"].includes(key) &&
+              (row.before ? !people || key in row.before : value !== null),
           )
           .map(([key, value]) => (
             <div key={key}>

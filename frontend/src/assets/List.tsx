@@ -50,7 +50,7 @@ export function AssetsList() {
       key: "category_id",
       name: "Category",
       empty: "All categories",
-      values: categories.data?.map((c) => [c.id, c.name]) ?? [],
+      values: categories.data?.map((c) => [c.id, c.path || c.name]) ?? [],
     },
     {
       key: "status",
@@ -83,6 +83,9 @@ export function AssetsList() {
       <div className="page-heading">
         <h1>Assets</h1>
         <div className="form-actions">
+          <Link className="action secondary" to="/assets/procurement">
+            Procurement
+          </Link>
           <Link className="action secondary" to="/assets/imports">
             Import
           </Link>
@@ -228,6 +231,11 @@ export function AssetsList() {
                 <th scope="col">Manufacturer</th>
                 <th scope="col">Model</th>
                 <th scope="col">Serial number</th>
+                <th scope="col">Location</th>
+                <th scope="col">Custodian</th>
+                <th scope="col">Ownership</th>
+                <th scope="col">Vendor / invoice</th>
+                <th scope="col">Quantity</th>
                 <th scope="col">Status</th>
                 <th scope="col">Condition</th>
                 <th scope="col">Last updated</th>
@@ -276,12 +284,38 @@ export function AssetsList() {
                     )}
                   </td>
                   <td>
-                    {categories.data?.find((c) => c.id === asset.category_id)
-                      ?.name ?? "—"}
+                    {asset.category_path ??
+                      asset.category_name ??
+                      categories.data?.find((c) => c.id === asset.category_id)
+                        ?.path ??
+                      categories.data?.find((c) => c.id === asset.category_id)
+                        ?.name ??
+                      "—"}
                   </td>
                   <td>{asset.manufacturer ?? "—"}</td>
                   <td>{asset.model ?? "—"}</td>
                   <td>{asset.serial_number ?? "—"}</td>
+                  <td>{asset.location_name ?? "—"}</td>
+                  <td>
+                    {asset.holder_id && asset.holder_name ? (
+                      <Link to={`/people/${asset.holder_id}`}>
+                        {asset.holder_name}
+                      </Link>
+                    ) : asset.status === "in_use" ? (
+                      "In use (unassigned)"
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td>{asset.ownership ?? "—"}</td>
+                  <td>
+                    {asset.vendor_name
+                      ? asset.invoice_reference
+                        ? `${asset.vendor_name} · ${asset.invoice_reference}`
+                        : asset.vendor_name
+                      : (asset.invoice_reference ?? "—")}
+                  </td>
+                  <td>{asset.stock_quantity ?? "—"}</td>
                   <td>
                     <span className="state">{label(asset.status)}</span>
                   </td>

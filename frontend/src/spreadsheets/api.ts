@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import { useInventory } from "../assets/api";
 
-export type Worksheet = { name: string; header_row: number };
-export type ImportTarget = "people" | "assets";
+export type Worksheet = { name: string; header_row: number; empty?: boolean };
+export type ImportTarget = "people" | "assets" | "licenses";
 export type Definition = {
   target?: ImportTarget;
   worksheet: string;
@@ -13,6 +13,24 @@ export type Definition = {
   skip_rows: number[];
   match_codes: Record<number, string>;
   nexus_csv: boolean;
+  use_cached_values?: boolean;
+  exclude_columns?: number[];
+  location_aliases?: Record<string, string>;
+  employee_aliases?: Record<string, string>;
+  model_aliases?: Record<string, string>;
+  vendor_aliases?: Record<string, string>;
+  approve_new_procurements?: boolean;
+  stock_mode?: "initialize" | "balance" | "addition" | null;
+  apply_assignments?: boolean;
+  preset_id?: string | null;
+  preset_revision?: number | null;
+};
+export type Preset = {
+  id: string;
+  name: string;
+  revision: number;
+  matches: boolean;
+  definition: Definition;
 };
 export type Job = {
   target?: ImportTarget;
@@ -20,7 +38,7 @@ export type Job = {
   filename: string;
   checksum: string;
   sheets: Worksheet[];
-  configuration: Definition | null;
+  configuration: (Definition & { worksheets?: Definition[] | null }) | null;
   preview_token: string | null;
   status: "draft" | "ready" | "complete" | "expired";
   counts: Record<string, number>;
@@ -36,9 +54,11 @@ export type Sheet = {
     duplicate: boolean;
   }[];
   sample: (string | null)[][];
+  presets: Preset[];
 };
 export type Result = {
   source_row: number;
+  worksheet: string;
   category: "new" | "update" | "unchanged" | "conflict" | "invalid" | "skipped";
   asset_code: string | null;
   changes: Record<string, unknown> | null;
@@ -99,9 +119,15 @@ export function useDownload() {
 export const fields: Record<string, string> = {
   asset_code: "Asset code",
   name: "Asset name",
+  broad_category: "Broad category",
   category_id: "Category",
+  model_id: "Catalog model",
   manufacturer: "Manufacturer",
   model: "Model",
+  ownership: "Ownership",
+  vendor: "Vendor",
+  invoice_reference: "Invoice reference",
+  tax_basis: "Tax basis",
   status: "Status",
   condition: "Condition",
   purchase_date: "Purchase date",
@@ -125,6 +151,13 @@ export const fields: Record<string, string> = {
   "spec.management_ip": "Spec: Management IP",
   "spec.firmware_version": "Spec: Firmware version",
   clear_fields: "Clear fields",
+  tracking_mode: "Tracking mode",
+  stock_key: "Stock item key",
+  stock_location: "Inventory or stock location",
+  stock_quantity: "Quantity",
+  stock_reference: "Stock movement reference",
+  employee: "Employee reference",
+  assigned_at: "Assignment date",
 };
 
 export const peopleFields: Record<string, string> = {
