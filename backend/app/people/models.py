@@ -1,3 +1,4 @@
+import datetime as dt
 import re
 from datetime import date, datetime
 from typing import Annotated, Literal
@@ -23,6 +24,7 @@ ReportKind = Literal[
     "current", "history", "returned", "department", "expected", "overdue"
 ]
 Action = Literal["assign", "return", "transfer"]
+DatePrecision = Literal["exact", "unknown"]
 
 PEOPLE_FIELDS = (
     ("person_code", "Person code"),
@@ -150,19 +152,44 @@ class AssetSelection(Version):
 class Movement(Input):
     action: Action
     person_id: UUID | None = None
-    date: date
-    expected_return_at: date | None = None
+    date: dt.date | None = None
+    date_precision: DatePrecision = "exact"
+    observed_at: dt.date | None = None
+    source_provenance: str | None = Field(default=None, max_length=240)
+    expected_return_at: dt.date | None = None
     condition: Condition | None = None
     resulting_status: Literal["available", "maintenance"] | None = None
     notes: str | None = Field(default=None, max_length=1000)
 
+    @field_validator("source_provenance", mode="before")
+    @classmethod
+    def clean_provenance(cls, value):
+        return (" ".join(value.split()) or None) if isinstance(value, str) else value
+
     @model_validator(mode="after")
     def required_by_action(self):
+        if self.date_precision == "exact" and self.date is None:
+            raise ValueError("Enter an assignment, transfer or return date.")
+        if self.date_precision == "unknown":
+            if self.action != "assign":
+                raise ValueError("Returns and transfers require an actual date.")
+            if self.date is not None:
+                raise ValueError(
+                    "Unknown date precision cannot be combined with an explicit assignment date."
+                )
+            if not self.source_provenance:
+                raise ValueError(
+                    "Historical assignments without a date require source provenance."
+                )
         if self.action in ("assign", "transfer") and not self.person_id:
             raise ValueError("Select a recipient.")
         if self.action == "return" and not (self.condition and self.resulting_status):
             raise ValueError("Select the return condition and resulting status.")
-        if self.expected_return_at and self.expected_return_at < self.date:
+        if (
+            self.expected_return_at
+            and self.date
+            and self.expected_return_at < self.date
+        ):
             raise ValueError("Expected return cannot precede the assignment.")
         if self.action != "return" and self.resulting_status:
             raise ValueError("Resulting status is only valid when returning an asset.")
@@ -226,7 +253,10 @@ class Allocation(Version):
     person_code: str
     person_name: str
     department: str | None
-    assigned_at: date
+    assigned_at: date | None
+    assigned_at_precision: DatePrecision = "exact"
+    observed_at: date | None = None
+    source_provenance: str | None = None
     expected_return_at: date | None
     returned_at: date | None
     assignment_condition: Condition

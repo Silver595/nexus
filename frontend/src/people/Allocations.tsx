@@ -99,7 +99,12 @@ export function AllocationPanel({
             </div>
             <div>
               <dt>Assigned</dt>
-              <dd>{assignment.assigned_at}</dd>
+              <dd>
+                {assignment.assigned_at ??
+                  (assignment.assigned_at_precision === "unknown"
+                    ? `Date unknown${assignment.observed_at ? ` (observed ${assignment.observed_at})` : ""}`
+                    : "—")}
+              </dd>
             </div>
             <div>
               <dt>Expected return</dt>
@@ -236,7 +241,7 @@ function MovementForm({
     version: number;
     person_id: string;
     person_name: string;
-    assigned_at: string;
+    assigned_at: string | null;
   } | null>(null);
   const transferringAway = !!boundAllocation && action === "transfer";
   const [recipient, setRecipient] = useState({
@@ -321,9 +326,11 @@ function MovementForm({
       {selectedHolder && person && (
         <p role="status">
           Explicit transfer: currently held by{" "}
-          <strong>{selectedHolder.person_name}</strong> since{" "}
-          {selectedHolder.assigned_at}. Submitting transfers custody to{" "}
-          {person.full_name}.
+          <strong>{selectedHolder.person_name}</strong>{" "}
+          {selectedHolder.assigned_at
+            ? `since ${selectedHolder.assigned_at}`
+            : "(assignment date unknown)"}
+          . Submitting transfers custody to {person.full_name}.
         </p>
       )}
       {!pending && (
@@ -414,8 +421,7 @@ function MovementForm({
                         match.allocation_id &&
                         match.allocation_version &&
                         match.holder_id &&
-                        match.holder_name &&
-                        match.holder_assigned_at
+                        match.holder_name
                       ) {
                         setAction("transfer");
                         setSelectedHolder({
@@ -507,7 +513,7 @@ function MovementForm({
                   type="date"
                   required
                   defaultValue={localDate()}
-                  min={activeHolder?.assigned_at}
+                  min={activeHolder?.assigned_at ?? undefined}
                 />
               </label>
               {action !== "return" && (
@@ -811,9 +817,18 @@ function AllocationList({
                     </td>
                   )}
                   <td>
-                    <time dateTime={entry.assigned_at}>
-                      {entry.assigned_at}
-                    </time>
+                    {entry.assigned_at ? (
+                      <time dateTime={entry.assigned_at}>
+                        {entry.assigned_at}
+                      </time>
+                    ) : (
+                      <span>
+                        Date unknown
+                        {entry.observed_at
+                          ? ` (obs. ${entry.observed_at})`
+                          : ""}
+                      </span>
+                    )}
                   </td>
                   <td>
                     {entry.expected_return_at ? (

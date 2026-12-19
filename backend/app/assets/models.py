@@ -289,6 +289,7 @@ class AssetSummary(BaseModel):
     holder_code: str | None = None
     holder_name: str | None = None
     holder_assigned_at: date | None = None
+    holder_assigned_at_precision: Literal["exact", "unknown"] | None = None
     allocation_id: UUID | None = None
     allocation_version: int | None = None
 

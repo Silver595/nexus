@@ -323,6 +323,7 @@ def asset(connection: Connection, asset_id: UUID) -> Asset:
                     al.id AS allocation_id,
                     al.version AS allocation_version,
                     al.assigned_at AS holder_assigned_at,
+                    al.assigned_at_precision AS holder_assigned_at_precision,
                     p.id AS holder_id,
                     p.person_code AS holder_code,
                     p.full_name AS holder_name
@@ -930,6 +931,7 @@ def list_assets(connection: Connection, query: AssetQuery) -> Page[AssetListItem
                     al.id AS allocation_id,
                     al.version AS allocation_version,
                     al.assigned_at AS holder_assigned_at,
+                    al.assigned_at_precision AS holder_assigned_at_precision,
                     p.id AS holder_id,
                     p.person_code AS holder_code,
                     p.full_name AS holder_name,

@@ -169,6 +169,7 @@ export type AssetSummary = {
   holder_code: string | null;
   holder_name: string | null;
   holder_assigned_at: string | null;
+  holder_assigned_at_precision?: "exact" | "unknown" | null;
   allocation_id: string | null;
   allocation_version: number | null;
 };

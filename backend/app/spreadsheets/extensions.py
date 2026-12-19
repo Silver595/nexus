@@ -384,7 +384,9 @@ def stock_plan(
     }
 
 
-def assignment_plan(definition, data, combined, current, references):
+def assignment_plan(
+    definition, data, combined, current, references, *, row_number: int | None = None
+):
     employee = data.get("employee")
     if not employee:
         return None
@@ -395,15 +397,34 @@ def assignment_plan(definition, data, combined, current, references):
         raise RowError(
             "employee", "Enable explicit assignment changes or exclude this column."
         )
-    try:
-        assigned = date.fromisoformat(data.get("assigned_at", ""))
-    except ValueError:
+    raw_date = (data.get("assigned_at") or "").strip()
+    if raw_date:
+        try:
+            assigned = date.fromisoformat(raw_date)
+        except ValueError:
+            raise RowError(
+                "assigned_at", "Supply an explicit assignment date in YYYY-MM-DD form."
+            ) from None
+        if (
+            current
+            and current["assigned_at"] is not None
+            and assigned < current["assigned_at"]
+        ):
+            raise RowError(
+                "assigned_at", "A transfer date cannot precede the current assignment."
+            )
+        date_val: str | None = assigned.isoformat()
+        precision = "exact"
+    elif (
+        definition.allow_unknown_assignment_dates
+        and current is None
+        and row_number is not None
+    ):
+        date_val = None
+        precision = "unknown"
+    else:
         raise RowError(
             "assigned_at", "Supply an explicit assignment date in YYYY-MM-DD form."
-        ) from None
-    if current and assigned < current["assigned_at"]:
-        raise RowError(
-            "assigned_at", "A transfer date cannot precede the current assignment."
         )
     if combined.get("status", "available") not in {
         "available",
@@ -414,13 +435,22 @@ def assignment_plan(definition, data, combined, current, references):
             "Assignments require an available asset in usable condition, or a transfer from its current holder.",
         )
     combined["status"] = "in_use" if current else "available"
-    return {
+    plan = {
         "person_id": str(id),
         "employee_code": references["employee_labels"].get(id),
-        "date": assigned.isoformat(),
+        "date": date_val,
+        "date_precision": precision,
         "action": "transfer" if current else "assign",
         "allocation_version": current["version"] if current else None,
     }
+    if precision == "unknown":
+        plan["observed_at"] = (
+            definition.evidence_observed_at.isoformat()
+            if definition.evidence_observed_at
+            else None
+        )
+        plan["source_provenance"] = f"{definition.worksheet} row {row_number}"
+    return plan
 
 
 def apply_with_operations(connection, row, actor, import_id):

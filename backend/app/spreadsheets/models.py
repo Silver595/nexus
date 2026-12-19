@@ -1,5 +1,5 @@
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -176,6 +176,8 @@ class Preview(Selection):
     model_aliases: dict[str, UUID] = Field(default_factory=dict, max_length=100)
     vendor_aliases: dict[str, UUID] = Field(default_factory=dict, max_length=100)
     approve_new_procurements: bool = False
+    allow_unknown_assignment_dates: bool = False
+    evidence_observed_at: date | None = None
     stock_mode: Literal["initialize", "balance", "addition"] | None = None
     apply_assignments: bool = False
     preset_id: UUID | None = None
@@ -192,6 +194,8 @@ class Preview(Selection):
             or self.model_aliases
             or self.vendor_aliases
             or self.approve_new_procurements
+            or self.allow_unknown_assignment_dates
+            or self.evidence_observed_at
             or self.stock_mode
             or self.apply_assignments
             or self.use_cached_values

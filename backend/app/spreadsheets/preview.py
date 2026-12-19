@@ -834,6 +834,7 @@ def validate_rows(
                     combined,
                     allocated.get(asset_id),
                     references,
+                    row_number=number,
                 )
                 if mode == "individual"
                 else None

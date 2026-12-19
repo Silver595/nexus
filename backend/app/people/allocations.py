@@ -17,7 +17,8 @@ FIELDS = """
     al.id, al.asset_id, a.asset_code, a.name AS asset_name, a.version AS asset_version,
     a.condition AS asset_condition,
     al.person_id, p.person_code, p.full_name AS person_name, d.name AS department,
-    al.assigned_at, al.expected_return_at, al.returned_at, al.assignment_condition,
+    al.assigned_at, al.assigned_at_precision, al.observed_at, al.source_provenance,
+    al.expected_return_at, al.returned_at, al.assignment_condition,
     al.return_condition, al.assigned_by, al.returned_by, al.assignment_notes,
     al.return_notes, al.disposition, al.version
 """
@@ -49,10 +50,10 @@ def history_filter(query):
             "(a.asset_code ILIKE :pattern OR a.name ILIKE :pattern OR p.full_name ILIKE :pattern)"
         )
     order = {
-        "department": "lower(d.name) NULLS LAST, lower(p.full_name), al.assigned_at DESC, al.id DESC",
+        "department": "lower(d.name) NULLS LAST, lower(p.full_name), al.assigned_at DESC NULLS LAST, al.id DESC",
         "expected": "al.expected_return_at, al.id",
         "overdue": "al.expected_return_at, al.id",
-    }.get(query.view, "al.assigned_at DESC, al.id DESC")
+    }.get(query.view, "al.assigned_at DESC NULLS LAST, al.id DESC")
     return " AND ".join(predicates), order, params
 
 
@@ -126,7 +127,11 @@ def eligibility(connection, payload, selection, *, lock):
                 409, "allocation_closed", "This asset has no active allocation."
             )
         store.check_version(current, selection.allocation_version, "allocation")
-        if payload.date < current["assigned_at"]:
+        if (
+            current["assigned_at"] is not None
+            and payload.date is not None
+            and payload.date < current["assigned_at"]
+        ):
             raise inventory.problem(
                 422,
                 "invalid_allocation_date",
@@ -195,15 +200,20 @@ def move(connection, actor, payload, selection, *, result=True, import_id=None):
     else:
         allocation_id = connection.execute(
             text("""
-            INSERT INTO allocations (asset_id, person_id, assigned_at, expected_return_at,
+            INSERT INTO allocations (asset_id, person_id, assigned_at, assigned_at_precision,
+                observed_at, source_provenance, expected_return_at,
                 assignment_condition, assigned_by, assignment_notes)
-            VALUES (:asset, :person, :date, :expected, :condition, :actor, :notes)
+            VALUES (:asset, :person, :date, :date_precision, :observed_at, :source_provenance,
+                :expected, :condition, :actor, :notes)
             RETURNING id
         """),
             {
                 "asset": asset["id"],
                 "person": payload.person_id,
                 "date": payload.date,
+                "date_precision": payload.date_precision,
+                "observed_at": payload.observed_at,
+                "source_provenance": payload.source_provenance,
                 "expected": payload.expected_return_at,
                 "condition": condition,
                 "actor": actor,

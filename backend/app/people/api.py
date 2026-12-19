@@ -20,6 +20,7 @@ from app.people.models import (
     DirectoryExport,
     DirectoryQuery,
     MoveAsset,
+    Movement,
     Person,
     PersonInput,
     PersonPatch,
@@ -177,20 +178,32 @@ def allocation_list(
         return allocations.list_allocations(connection, query)
 
 
+def require_exact_date(payload: Movement) -> None:
+    if payload.date_precision != "exact" or payload.date is None:
+        raise problem(
+            422,
+            "invalid_allocation_date",
+            "Ordinary allocations require an actual assignment date.",
+        )
+
+
 @router.post("/allocations")
 def allocation_move(request: Request, payload: MoveAsset) -> Allocation:
+    require_exact_date(payload)
     with write(request) as (connection, session):
         return allocations.move(connection, session["user_id"], payload, payload)
 
 
 @router.post("/allocations/preview")
 def allocation_preview(request: Request, payload: BulkMovement) -> list[BulkRow]:
+    require_exact_date(payload)
     with write(request) as (connection, _):
         return allocations.preview(connection, payload)
 
 
 @router.post("/allocations/execute")
 def allocation_execute(request: Request, payload: BulkExecute) -> list[BulkRow]:
+    require_exact_date(payload)
     with write(request) as (connection, session):
         return allocations.execute(connection, session["user_id"], payload)
 

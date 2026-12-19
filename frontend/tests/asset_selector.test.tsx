@@ -43,6 +43,7 @@ const baseAsset: AssetListItem = {
   holder_code: null,
   holder_name: null,
   holder_assigned_at: null,
+  holder_assigned_at_precision: null,
   allocation_id: null,
   allocation_version: null,
 };

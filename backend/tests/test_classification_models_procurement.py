@@ -605,3 +605,196 @@ def test_concurrent_catalog_operations_and_runtime_grants(client):
             assert tuple(perms) == (True, False, False, False)
     finally:
         db.dispose()
+
+
+def test_historical_custody_unknown_dates_and_lifecycle(client):
+    laptops = category(client, name="Historical Laptops", attribute_profile="computer")
+    e1 = person(client, "101")
+    e2 = person(client, "102")
+    plain_asset = register(client, laptops["id"], asset_code="HIST-PLAIN-1").json()
+
+    # Ordinary allocation API continues to enforce explicit assignment date
+    assert (
+        client.post(
+            f"{PREFIX}/allocations",
+            json={
+                "action": "assign",
+                "asset_id": plain_asset["id"],
+                "version": plain_asset["version"],
+                "person_id": e1["id"],
+                "date": None,
+                "date_precision": "unknown",
+                "source_provenance": "manual",
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        register(
+            client,
+            laptops["id"],
+            asset_code="HIST-PLAIN-2",
+            initial_allocation={"person_id": e1["id"], "assigned_at": None},
+        ).status_code
+        == 422
+    )
+
+    # Historical import without allow_unknown_assignment_dates rejects blank date
+    buf = io.StringIO()
+    csv.writer(buf).writerows(
+        [
+            [
+                "Asset code",
+                "Asset name",
+                "Category",
+                "Employee reference",
+                "Assignment date",
+            ],
+            [
+                "HIST-IMP-1",
+                "Historical Latitude",
+                laptops["name"],
+                e1["person_code"],
+                "",
+            ],
+        ]
+    )
+    job = client.post(
+        f"{PREFIX}/imports",
+        params={"filename": "hist.csv"},
+        content=buf.getvalue().encode("utf-8"),
+        headers={"Content-Type": "application/octet-stream"},
+    ).json()
+
+    rejected = client.post(
+        f"{PREFIX}/imports/{job['id']}/preview",
+        json={
+            "target": "assets",
+            "worksheet": "CSV",
+            "header_row": 1,
+            "mapping": {
+                1: "asset_code",
+                2: "name",
+                3: "category_id",
+                4: "employee",
+                5: "assigned_at",
+            },
+            "apply_assignments": True,
+            "allow_unknown_assignment_dates": False,
+        },
+    ).json()
+    assert rejected["counts"]["invalid"] == 1
+
+    # Opting into allow_unknown_assignment_dates succeeds with provenance and observed_at
+    approved = client.post(
+        f"{PREFIX}/imports/{job['id']}/preview",
+        json={
+            "target": "assets",
+            "worksheet": "CSV",
+            "header_row": 1,
+            "mapping": {
+                1: "asset_code",
+                2: "name",
+                3: "category_id",
+                4: "employee",
+                5: "assigned_at",
+            },
+            "apply_assignments": True,
+            "allow_unknown_assignment_dates": True,
+            "evidence_observed_at": "2026-11-13",
+        },
+    ).json()
+    assert approved["counts"]["new"] == 1
+    applied = client.post(
+        f"{PREFIX}/imports/{job['id']}/execute",
+        json={"preview_token": approved["preview_token"], "mode": "strict"},
+    )
+    assert applied.status_code == 200, applied.text
+
+    asset = client.get(f"{PREFIX}/assets", params={"q": "HIST-IMP-1"}).json()["items"][
+        0
+    ]
+    assert asset["status"] == "in_use"
+    assert asset["holder_id"] == e1["id"]
+    assert asset["holder_assigned_at"] is None
+    assert asset["holder_assigned_at_precision"] == "unknown"
+
+    allocs = client.get(
+        f"{PREFIX}/allocations", params={"asset_id": asset["id"], "view": "history"}
+    ).json()["items"]
+    assert len(allocs) == 1
+    assert allocs[0]["assigned_at"] is None
+    assert allocs[0]["assigned_at_precision"] == "unknown"
+    assert allocs[0]["observed_at"] == "2026-11-13"
+    assert allocs[0]["source_provenance"] == "CSV row 2"
+
+    # Concurrent duplicate assign & archive of held asset both rejected 409
+    assert (
+        client.post(
+            f"{PREFIX}/assets/{asset['id']}/archive", json={"version": asset["version"]}
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"{PREFIX}/allocations",
+            json={
+                "action": "assign",
+                "asset_id": asset["id"],
+                "version": asset["version"],
+                "person_id": e2["id"],
+                "date": "2026-12-18",
+            },
+        ).status_code
+        == 409
+    )
+
+    # Transfer and return undated allocation with real dates cleanly
+    xfer = client.post(
+        f"{PREFIX}/allocations",
+        json={
+            "action": "transfer",
+            "asset_id": asset["id"],
+            "version": asset["version"],
+            "allocation_version": asset["allocation_version"],
+            "person_id": e2["id"],
+            "date": "2026-12-18",
+            "condition": "good",
+        },
+    )
+    assert xfer.status_code == 200, xfer.text
+    xfer_row = xfer.json()
+    assert xfer_row["assigned_at"] == "2026-12-18"
+    assert xfer_row["assigned_at_precision"] == "exact"
+
+    ret = client.post(
+        f"{PREFIX}/allocations",
+        json={
+            "action": "return",
+            "asset_id": asset["id"],
+            "version": xfer_row["asset_version"],
+            "allocation_version": xfer_row["version"],
+            "person_id": e2["id"],
+            "date": "2026-12-19",
+            "condition": "good",
+            "resulting_status": "available",
+        },
+    )
+    assert ret.status_code == 200, ret.text
+    hist = client.get(
+        f"{PREFIX}/allocations", params={"asset_id": asset["id"], "view": "history"}
+    ).json()["items"]
+    assert len(hist) == 2
+    assert hist[0]["assigned_at"] == "2026-12-18"
+    assert hist[1]["assigned_at"] is None
+    assert hist[1]["returned_at"] == "2026-12-18"
+    assert hist[1]["disposition"] == "transferred"
+
+    # Export XLSX handles undated active allocation cleanly
+    re_asset = register(client, laptops["id"], asset_code="HIST-EXP-1").json()
+    rt = client.post(
+        f"{PREFIX}/assets/export",
+        json={"format": "xlsx", "scope": "active", "layout": "roundtrip"},
+    )
+    assert rt.status_code == 200
+    assert re_asset["asset_code"] == "HIST-EXP-1"

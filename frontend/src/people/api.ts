@@ -62,7 +62,10 @@ export type Allocation = {
   person_code: string;
   person_name: string;
   department: string | null;
-  assigned_at: string;
+  assigned_at: string | null;
+  assigned_at_precision?: "exact" | "unknown";
+  observed_at?: string | null;
+  source_provenance?: string | null;
   expected_return_at: string | null;
   returned_at: string | null;
   assignment_condition: string;

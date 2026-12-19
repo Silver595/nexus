@@ -1160,9 +1160,9 @@ function ChangeDetails({
       const assignment = value as {
         action: string;
         employee_code: string;
-        date: string;
+        date: string | null;
       };
-      return `${label(assignment.action)} ${assignment.employee_code} · ${assignment.date}`;
+      return `${label(assignment.action)} ${assignment.employee_code} · ${assignment.date ?? "Date unknown"}`;
     }
     if (typeof value === "object")
       return (
